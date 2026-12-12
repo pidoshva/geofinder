@@ -1,13 +1,6 @@
 <div align="center">
 
-```text
-  ██████╗ ███████╗ ██████╗ ███████╗██╗███╗   ██╗██████╗ ███████╗██████╗
- ██╔════╝ ██╔════╝██╔═══██╗██╔════╝██║████╗  ██║██╔══██╗██╔════╝██╔══██╗
- ██║  ███╗█████╗  ██║   ██║█████╗  ██║██╔██╗ ██║██║  ██║█████╗  ██████╔╝
- ██║   ██║██╔══╝  ██║   ██║██╔══╝  ██║██║╚██╗██║██║  ██║██╔══╝  ██╔══██╗
- ╚██████╔╝███████╗╚██████╔╝██║     ██║██║ ╚████║██████╔╝███████╗██║  ██║
-  ╚═════╝ ╚══════╝ ╚═════╝ ╚═╝     ╚═╝╚═╝  ╚═══╝╚═════╝ ╚══════╝╚═╝  ╚═╝
-```
+<h1>GeoFinder</h1>
 
 **Point a camera at the world and find out where it is.**
 
@@ -19,23 +12,9 @@ Gemini (grounded in Google Search and Google Maps) and Google Cloud Vision, side
 [![CI](https://img.shields.io/github/actions/workflow/status/pidoshva/geofinder/ci.yml?branch=main&style=flat-square&label=tests)](https://github.com/pidoshva/geofinder/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-slategray?style=flat-square)](LICENSE)
 
-</div>
+<img src="docs/dashboard.png" alt="GeoFinder live dashboard during a 5-hour camera session" width="820">
 
-```text
-╭─ ◐ GEOFINDER session_20261211_191500_a1b2c3 ─────────────────────────────────────────────────╮
-│ Status    ● WAITING  │  Source: camera:0 (AVFOUNDATION)                                      │
-│ Schedule  [█████████░░░░░░░░░░░░░]  41.2% │ Elapsed 2h3m36s │ Left 2h56m24s                  │
-│ Cycle     Next capture in 14.2s  [████████░░░░░░░░]                                          │
-│ Metrics   Processed 17 │ Skipped 42 │ Errors 0 │ Search Q 24 │ Maps 19                       │
-├─ Latest Detections ──────────────────────────────────────────────────────────────────────────┤
-│ ● cloud_vision   Golden Gate Bridge, San Francisco, U… 37.8199,-122.4783 █████  96%  178ms   │
-│ ● gemini_search  Golden Gate Bridge, San Francisco, C… 37.8199,-122.4783 █████  98%  540ms   │
-│     ↳ Search: 'Golden Gate Bridge Art Deco towers San Francisco' │ Maps: Golden Gate Bridge… │
-├─ Live Activity ──────────────────────────────────────────────────────────────────────────────┤
-│ 19:15:56 ○ f000018  Skipped static frame (diff=0.0041)                                       │
-│ 19:15:56 ✔ f000017  Golden Gate Bridge, San Francisco, CA, United States  · 2 backends · 54… │
-╰─ Ctrl+C to stop  │  log: geofinder.log ──────────────────────────────────────────────────────╯
-```
+</div>
 
 > [!NOTE]
 > GeoFinder is an experimental tool for benchmarking Cloud Vision and Gemini grounding on public
@@ -56,8 +35,8 @@ To use the real backends, put your keys in a `.env` file (see [`.env.example`](.
 check the setup:
 
 ```bash
-GEMINI_API_KEY=...                  # Gemini API key
-GOOGLE_CLOUD_VISION_API_KEY=...     # or GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
+GEMINI_API_KEY=...
+GOOGLE_CLOUD_VISION_API_KEY=...   # or GOOGLE_APPLICATION_CREDENTIALS
 ```
 
 ```bash
@@ -66,6 +45,8 @@ geofinder doctor
 
 Run `geofinder` with no arguments for a one-screen overview, or `geofinder <command> -h` for
 the options of any command.
+
+<p align="center"><img src="docs/overview.png" alt="Output of running geofinder with no arguments" width="680"></p>
 
 ## Commands
 
@@ -81,10 +62,10 @@ the options of any command.
 ## Watching a camera
 
 ```bash
-geofinder --5h                                   # 5 hours on the default camera, every 30s
-geofinder --2h30m --interval 15s --save-frames   # keep the snapshots too
-geofinder --until 2026-12-12T08:00 --interval 1m # stop at a set time
-geofinder --interval 30s                         # until Ctrl+C
+geofinder --5h                               # 5 hours, default camera, every 30s
+geofinder --2h30m --interval 15s --save-frames
+geofinder --until 2026-12-12T08:00 --interval 1m
+geofinder --interval 30s                     # until Ctrl+C
 ```
 
 Durations accept `ms`, `s`, `m`, `h`, `d` and combinations like `2h30m`.
@@ -143,8 +124,8 @@ flowchart LR
 ## Web UI
 
 ```bash
-geofinder web --demo-mode          # http://127.0.0.1:8080/geofinder/, no API calls
-geofinder web                      # real backends
+geofinder web --demo-mode   # http://127.0.0.1:8080/geofinder/, no API calls
+geofinder web               # real backends
 ```
 
 The page captures from the browser camera (front or rear), runs timed auto-capture, and accepts
