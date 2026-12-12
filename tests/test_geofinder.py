@@ -630,6 +630,73 @@ class TestWebApp(unittest.TestCase):
         self.assertEqual(st, 429)
         self.assertIn("Retry-After", hdrs)
 
+    def test_web_multipart_and_raw_image_uploads(self) -> None:
+        cfg = WebServerConfig(
+            host="127.0.0.1",
+            port=8080,
+            base_path="/geofinder",
+            demo_mode=True,
+            rate_limit_per_min=20,
+        )
+        app = GeoFinderWebApp(cfg)
+
+        # Build a valid multipart/form-data upload payload with PNG bytes
+        png_buf = io.BytesIO()
+        Image.new("RGB", (160, 120), color=(90, 150, 210)).save(png_buf, format="PNG")
+        png_bytes = png_buf.getvalue()
+
+        boundary = "----GeoFinderTestBoundary12345"
+        parts = [
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="landmark.png"\r\n'
+            f"Content-Type: image/png\r\n\r\n".encode("utf-8") + png_bytes + b"\r\n",
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="backends"\r\n\r\nvision,gemini\r\n'.encode("utf-8"),
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="analysis_mode"\r\n\r\ndeep\r\n'.encode("utf-8"),
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="compare_search"\r\n\r\ntrue\r\n'.encode("utf-8"),
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="location_hint"\r\n\r\n37.7749,-122.4194\r\n'.encode("utf-8"),
+            f"--{boundary}--\r\n".encode("utf-8"),
+        ]
+        mp_body = b"".join(parts)
+
+        st, _, resp_bytes = app.dispatch(
+            method="POST",
+            raw_path="/geofinder/api/analyze",
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            body=mp_body,
+        )
+        self.assertEqual(st, 200)
+        data = json.loads(resp_bytes.decode("utf-8"))
+        self.assertEqual(data["image"]["width"], 160)
+        self.assertEqual(data["image"]["mime_type"], "image/png")
+        self.assertEqual(len(data["predictions"]), 3)
+        gemini_pred = next(p for p in data["predictions"] if p["backend"] == "gemini_search")
+        self.assertIn("solar_and_lighting", gemini_pred["clue_breakdown"])
+
+        # Raw image/jpeg binary upload
+        jpg_bytes = _make_jpeg_bytes((128, 128), color=(140, 120, 100))
+        st_raw, _, raw_resp = app.dispatch(
+            method="POST",
+            raw_path="/geofinder/api/analyze",
+            headers={"Content-Type": "image/jpeg"},
+            body=jpg_bytes,
+        )
+        self.assertEqual(st_raw, 200)
+        raw_data = json.loads(raw_resp.decode("utf-8"))
+        self.assertEqual(raw_data["image"]["mime_type"], "image/jpeg")
+
+        # Corrupt raw image upload -> 400
+        st_bad, _, _ = app.dispatch(
+            method="POST",
+            raw_path="/geofinder/api/analyze",
+            headers={"Content-Type": "image/jpeg"},
+            body=b"not-valid-jpeg-bytes",
+        )
+        self.assertEqual(st_bad, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import email.parser
+import email.policy
 import hmac
 import json
 import logging
@@ -30,8 +32,72 @@ from .scene import CapturedFrame, FrameValidator
 
 logger = logging.getLogger("geofinder.web")
 
-MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MiB max JSON payload
+MAX_BODY_BYTES = 15 * 1024 * 1024  # 15 MiB max upload payload
 WEB_ASSETS_DIR = Path(__file__).resolve().parent / "web_assets"
+
+
+def _parse_bool_field(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on"}:
+        return True
+    if text in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _parse_multipart_upload(content_type: str, body: bytes) -> dict[str, Any]:
+    """Parse multipart/form-data cleanly using stdlib email.parser (Python 3.10–3.13+ compatible)."""
+    raw_msg = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
+    msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(raw_msg)
+    if not msg.is_multipart():
+        raise ValueError("Request body is not valid multipart/form-data.")
+
+    payload: dict[str, Any] = {}
+    image_bytes: Optional[bytes] = None
+    filename: Optional[str] = None
+
+    for part in msg.iter_parts():
+        field_name = part.get_param("name", header="content-disposition")
+        if not field_name:
+            continue
+        part_filename = part.get_filename()
+        part_bytes = part.get_payload(decode=True) or b""
+        if part_filename or field_name in {"file", "image"}:
+            image_bytes = part_bytes
+            filename = part_filename or "upload.jpg"
+        else:
+            payload[field_name] = part_bytes.decode("utf-8", errors="replace").strip()
+
+    if image_bytes is None:
+        raise ValueError("Multipart upload missing 'file' or 'image' field.")
+
+    payload["image_bytes"] = image_bytes
+    if "source_label" not in payload:
+        payload["source_label"] = f"web:upload:{filename}"
+    if "compare_search" in payload:
+        payload["compare_search"] = _parse_bool_field(payload["compare_search"])
+    if "use_google_maps" in payload:
+        payload["use_google_maps"] = _parse_bool_field(payload["use_google_maps"], default=True)
+    if "demo_mode" in payload:
+        payload["demo_mode"] = _parse_bool_field(payload["demo_mode"])
+    if "location_hint" in payload and isinstance(payload["location_hint"], str):
+        raw_hint = payload["location_hint"].strip()
+        if raw_hint:
+            parts = [p.strip() for p in raw_hint.split(",")]
+            if len(parts) == 2:
+                payload["location_hint"] = {"latitude": parts[0], "longitude": parts[1]}
+            else:
+                try:
+                    payload["location_hint"] = json.loads(raw_hint)
+                except json.JSONDecodeError:
+                    payload["location_hint"] = {"latitude": "invalid", "longitude": "invalid"}
+        else:
+            payload.pop("location_hint", None)
+    return payload
 
 
 def normalize_base_path(raw: str) -> str:
@@ -248,18 +314,24 @@ class GeoFinderWebApp:
         frame_id = self.next_frame_id()
         set_log_context(session_id="web", frame_id=frame_id)
 
-        raw_b64 = payload.get("image_base64")
-        if not isinstance(raw_b64, str) or not raw_b64.strip():
-            return HTTPStatus.BAD_REQUEST, {"error": "Missing 'image_base64' field."}
+        raw_bytes = payload.get("image_bytes")
+        if isinstance(raw_bytes, (bytes, bytearray)):
+            image_bytes = bytes(raw_bytes)
+        else:
+            raw_b64 = payload.get("image_base64")
+            if not isinstance(raw_b64, str) or not raw_b64.strip():
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "Missing image upload ('file' multipart field, raw image/* body, or 'image_base64' JSON field)."
+                }
 
-        # Strip optional data URL prefix: data:image/jpeg;base64,...
-        if "," in raw_b64 and raw_b64.strip().startswith("data:"):
-            raw_b64 = raw_b64.split(",", 1)[1]
+            # Strip optional data URL prefix: data:image/jpeg;base64,...
+            if "," in raw_b64 and raw_b64.strip().startswith("data:"):
+                raw_b64 = raw_b64.split(",", 1)[1]
 
-        try:
-            image_bytes = base64.b64decode(raw_b64, validate=True)
-        except Exception as exc:
-            return HTTPStatus.BAD_REQUEST, {"error": f"Invalid base64 image payload: {exc}"}
+            try:
+                image_bytes = base64.b64decode(raw_b64, validate=True)
+            except Exception as exc:
+                return HTTPStatus.BAD_REQUEST, {"error": f"Invalid base64 image payload: {exc}"}
 
         try:
             frame = self.validator.validate_and_normalize(
@@ -475,12 +547,27 @@ class GeoFinderWebApp:
                     {"error": f"Payload exceeds max allowed size ({MAX_BODY_BYTES // (1024 * 1024)} MiB)."},
                 )
 
+            content_type = ""
+            for k, v in hdrs.items():
+                if k.lower() == "content-type":
+                    content_type = v.strip()
+                    break
+            ct_lower = content_type.lower()
+
             try:
-                payload = json.loads(body.decode("utf-8"))
-                if not isinstance(payload, dict):
-                    raise ValueError("JSON root must be an object.")
+                if ct_lower.startswith("multipart/form-data"):
+                    payload = _parse_multipart_upload(content_type, body)
+                elif ct_lower.startswith("image/"):
+                    payload = {
+                        "image_bytes": body,
+                        "source_label": f"web:raw_upload:{ct_lower.split(';', 1)[0]}",
+                    }
+                else:
+                    payload = json.loads(body.decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("JSON root must be an object.")
             except Exception as exc:
-                return self._json_response(HTTPStatus.BAD_REQUEST, {"error": f"Invalid JSON body: {exc}"})
+                return self._json_response(HTTPStatus.BAD_REQUEST, {"error": f"Invalid upload payload: {exc}"})
 
             try:
                 status, result = self.analyze_image(payload)

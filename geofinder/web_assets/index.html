@@ -188,6 +188,10 @@
       animation: sweep 1.6s linear infinite;
     }
     .viewport.scanning .scan-line { display: block; }
+    .viewport.drag-over {
+      border-color: var(--cyan);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.35);
+    }
     @keyframes sweep {
       0% { top: 4%; }
       100% { top: 96%; }
@@ -437,7 +441,7 @@
           <video id="video" autoplay playsinline muted></video>
           <img id="previewImg" alt="Captured preview" />
           <div class="viewport-placeholder" id="placeholder">
-            Start your device camera below or upload/drop a landmark photo to test Google location recognition.
+            Start your device camera below, drag &amp; drop a photo here, paste (Ctrl/Cmd+V), or click Upload Photo.
           </div>
           <div class="reticle"></div>
           <div class="scan-line"></div>
@@ -451,6 +455,7 @@
             <option value="">Default Camera (Rear/Auto)</option>
           </select>
           <button id="btnCapture" class="btn-success" disabled>Capture &amp; Identify</button>
+          <button id="btnReanalyze" class="btn-primary" style="display:none;">Re-Analyze Photo</button>
           <label style="display:inline-flex; align-items:center;">
             <input type="file" id="fileInput" accept="image/*" style="display:none;" />
             <span class="pill" style="cursor:pointer; padding: 8px 12px; color: var(--text);">Upload Photo</span>
@@ -543,6 +548,7 @@
     const btnStartCam = document.getElementById("btnStartCam");
     const btnStopCam = document.getElementById("btnStopCam");
     const btnCapture = document.getElementById("btnCapture");
+    const btnReanalyze = document.getElementById("btnReanalyze");
     const btnAutoToggle = document.getElementById("btnAutoToggle");
     const fileInput = document.getElementById("fileInput");
     const chkVision = document.getElementById("chkVision");
@@ -569,6 +575,8 @@
 
     let activeStream = null;
     let inFlight = false;
+    let lastUploadedFile = null;
+    let lastUploadedLabel = "";
     let loopTimer = null;
     let loopStartedAt = 0;
     let loopDurationMs = 0;
@@ -649,6 +657,7 @@
         placeholder.style.display = "none";
         btnStopCam.disabled = false;
         btnCapture.disabled = false;
+        btnReanalyze.style.display = "none";
         btnAutoToggle.disabled = false;
         camStatus.textContent = "Camera live";
         await refreshCameraDevices();
@@ -879,24 +888,142 @@
       }, 250);
     }
 
+    async function sendMultipartFile(file, sourceLabel) {
+      if (inFlight) return;
+      showError("");
+
+      const backends = [];
+      if (chkVision.checked) backends.push("vision");
+      if (chkGemini.checked) backends.push("gemini");
+      if (!backends.length) {
+        showError("Select at least one backend (Cloud Vision or Gemini).");
+        return;
+      }
+
+      let locationHint = null;
+      try {
+        locationHint = parseLocationHint();
+      } catch (err) {
+        showError(err.message);
+        return;
+      }
+
+      inFlight = true;
+      viewport.classList.add("scanning");
+      btnCapture.disabled = true;
+      btnReanalyze.disabled = true;
+      logLine(`Uploading ${file.name || "image"} (${Math.round(file.size / 1024)} KB) to [${backends.join(", ")}]${chkDemo.checked ? " (demo)" : ""}...`);
+
+      const form = new FormData();
+      form.append("file", file, file.name || "upload.jpg");
+      form.append("source_label", sourceLabel);
+      form.append("backends", backends.join(","));
+      form.append("analysis_mode", chkDeep.checked ? "deep" : "standard");
+      form.append("compare_search", chkCompare.checked ? "true" : "false");
+      form.append("use_google_maps", "true");
+      form.append("demo_mode", chkDemo.checked ? "true" : "false");
+      if (locationHint) {
+        form.append("location_hint", `${locationHint.latitude},${locationHint.longitude}`);
+      }
+
+      const headers = {};
+      if (tokenInput.value.trim()) {
+        headers["X-GeoFinder-Token"] = tokenInput.value.trim();
+      }
+
+      try {
+        const resp = await fetch("./api/analyze", {
+          method: "POST",
+          headers,
+          body: form,
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showError(data.error || `HTTP ${resp.status}`);
+          logLine(`Upload analyze error (HTTP ${resp.status}): ${data.error || "unknown"}`);
+          return;
+        }
+        renderPredictions(data);
+        logLine(`Completed upload ${data.frame_id} in ${data.total_latency_ms}ms.`);
+      } catch (err) {
+        showError(`Network error: ${err.message || err}`);
+        logLine(`Upload network error: ${err}`);
+      } finally {
+        inFlight = false;
+        viewport.classList.remove("scanning");
+        btnCapture.disabled = !activeStream;
+        btnReanalyze.disabled = false;
+      }
+    }
+
+    function handleUploadedFile(file) {
+      if (!file) return;
+      if (file.type && !file.type.startsWith("image/")) {
+        showError(`Unsupported file type '${file.type}'. Please choose an image file (JPEG, PNG, WEBP).`);
+        return;
+      }
+      stopCamera();
+      lastUploadedFile = file;
+      lastUploadedLabel = `web:upload:${file.name || "pasted.png"}`;
+      const objectUrl = URL.createObjectURL(file);
+      previewImg.onload = () => URL.revokeObjectURL(objectUrl);
+      previewImg.src = objectUrl;
+      previewImg.style.display = "block";
+      video.style.display = "none";
+      placeholder.style.display = "none";
+      btnReanalyze.style.display = "inline-block";
+      camStatus.textContent = `Loaded: ${file.name || "pasted image"}`;
+      sendMultipartFile(file, lastUploadedLabel);
+    }
+
     btnStartCam.addEventListener("click", startCamera);
     btnStopCam.addEventListener("click", stopCamera);
     cameraSelect.addEventListener("change", () => { if (activeStream) startCamera(); });
     btnCapture.addEventListener("click", captureFromVideo);
+    btnReanalyze.addEventListener("click", () => {
+      if (lastUploadedFile) sendMultipartFile(lastUploadedFile, lastUploadedLabel);
+    });
     btnAutoToggle.addEventListener("click", toggleAutoLoop);
 
     fileInput.addEventListener("change", (ev) => {
       const file = ev.target.files && ev.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        previewImg.src = reader.result;
-        previewImg.style.display = "block";
-        video.style.display = "none";
-        placeholder.style.display = "none";
-        sendFrameForAnalysis(reader.result, `web:upload:${file.name}`);
-      };
-      reader.readAsDataURL(file);
+      if (file) handleUploadedFile(file);
+      fileInput.value = "";
+    });
+
+    // Drag-and-drop image upload onto viewport
+    ["dragenter", "dragover"].forEach(evt => {
+      viewport.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        viewport.classList.add("drag-over");
+      });
+    });
+    ["dragleave", "drop"].forEach(evt => {
+      viewport.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        viewport.classList.remove("drag-over");
+      });
+    });
+    viewport.addEventListener("drop", (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) handleUploadedFile(file);
+    });
+
+    // Clipboard paste upload (Ctrl+V / Cmd+V)
+    window.addEventListener("paste", (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            handleUploadedFile(file);
+            break;
+          }
+        }
+      }
     });
 
     loadHealth();
