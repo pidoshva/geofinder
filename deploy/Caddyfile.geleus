@@ -1,0 +1,10 @@
+# Caddy snippet for hosting GeoFinder at https://geleus.io/geofinder
+# Run backend with: geofinder web --host 127.0.0.1 --port 8080 --base-path /geofinder --trust-proxy
+
+geleus.io {
+    redir /geofinder /geofinder/ 301
+    handle /geofinder/* {
+        header X-Robots-Tag "noindex, nofollow, noarchive"
+        reverse_proxy 127.0.0.1:8080
+    }
+}

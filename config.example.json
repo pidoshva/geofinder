@@ -1,0 +1,31 @@
+{
+  "camera": {
+    "source": "auto",
+    "max_probe_index": 8,
+    "warmup_frames": 3,
+    "reconnect_attempts": 5,
+    "min_mean_brightness": 4.0,
+    "min_scene_change": 0.03
+  },
+  "schedule": {
+    "duration": "5h",
+    "interval": "30s",
+    "heartbeat": "5m"
+  },
+  "backend": {
+    "backends": ["vision", "gemini"],
+    "gemini_model": "gemini-2.5-flash",
+    "use_google_maps": true,
+    "thinking_budget": 1024,
+    "timeout_sec": 45.0,
+    "max_retries": 2
+  },
+  "storage": {
+    "output_dir": "./geofinder_sessions",
+    "save_frames": true,
+    "max_saved_frames": 500
+  },
+  "logging": {
+    "level": "INFO"
+  }
+}

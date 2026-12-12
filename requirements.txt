@@ -1,0 +1,10 @@
+# Core
+Pillow>=10.0.0
+python-dotenv>=1.0.0
+
+# Live camera capture (macOS / Linux / Windows)
+opencv-python>=4.9.0
+
+# Official Google SDKs (optional: REST fallbacks also work with API keys alone)
+google-genai>=1.0.0
+google-cloud-vision>=3.7.0

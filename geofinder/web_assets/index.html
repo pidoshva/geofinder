@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <title>GeoFinder · Testing &amp; Experimental Geolocation Sandbox</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121933;
+      --panel-2: #182140;
+      --border: #27335c;
+      --text: #e8eefc;
+      --muted: #93a4cc;
+      --g-blue: #4285f4;
+      --g-red: #ea4335;
+      --g-yellow: #fbbc05;
+      --g-green: #34a853;
+      --cyan: #38bdf8;
+      --radius: 14px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top right, #172347 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    .disclaimer-bar {
+      background: linear-gradient(90deg, rgba(251, 188, 5, 0.16), rgba(234, 67, 53, 0.16));
+      border-bottom: 1px solid rgba(251, 188, 5, 0.45);
+      padding: 12px 18px;
+      font-size: 0.9rem;
+    }
+    .disclaimer-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .disclaimer-badge {
+      background: var(--g-yellow);
+      color: #111827;
+      font-weight: 800;
+      font-size: 0.72rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 3px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+      margin-top: 2px;
+    }
+    .disclaimer-text strong { color: #fde68a; }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 22px 18px 42px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .radar-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--g-blue);
+      box-shadow: 0 0 0 0 rgba(66, 133, 244, 0.7);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(66, 133, 244, 0.75); }
+      70% { box-shadow: 0 0 0 12px rgba(66, 133, 244, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(66, 133, 244, 0); }
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.55rem;
+      letter-spacing: 0.04em;
+      background: linear-gradient(90deg, var(--g-blue), var(--cyan), var(--g-green));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .sub {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .pill {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pill.ok { border-color: rgba(52, 168, 83, 0.55); color: #86efac; }
+    .pill.warn { border-color: rgba(251, 188, 5, 0.55); color: #fde68a; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: 18px;
+    }
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 1rem;
+      font-weight: 650;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: #f8fafc;
+    }
+
+    .viewport {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      background: #060913;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .viewport video, .viewport img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+    .viewport-placeholder {
+      text-align: center;
+      padding: 20px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .reticle {
+      pointer-events: none;
+      position: absolute;
+      inset: 14px;
+      border: 1px dashed rgba(56, 189, 248, 0.28);
+      border-radius: 8px;
+    }
+    .scan-line {
+      display: none;
+      pointer-events: none;
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+      box-shadow: 0 0 12px var(--cyan);
+      animation: sweep 1.6s linear infinite;
+    }
+    .viewport.scanning .scan-line { display: block; }
+    @keyframes sweep {
+      0% { top: 4%; }
+      100% { top: 96%; }
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    button, select, input[type="text"], input[type="password"] {
+      font-family: inherit;
+      font-size: 0.88rem;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 8px 12px;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover:not(:disabled) { border-color: var(--g-blue); }
+    button:active:not(:disabled) { transform: scale(0.98); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: var(--g-blue); border-color: var(--g-blue); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #3374e2; }
+    .btn-success { background: var(--g-green); border-color: var(--g-green); color: #fff; }
+    .btn-danger { background: rgba(234, 67, 53, 0.16); border-color: rgba(234, 67, 53, 0.55); color: #fca5a5; }
+
+    .options-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 0.85rem;
+    }
+    @media (max-width: 560px) {
+      .options-grid { grid-template-columns: 1fr; }
+    }
+    .check-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field-group label {
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+
+    .timer-bar {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      display: none;
+      font-size: 0.84rem;
+    }
+    .timer-bar.active { display: block; }
+    .progress-track {
+      height: 6px;
+      border-radius: 999px;
+      background: #0a1024;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--g-blue), var(--g-green));
+      transition: width 0.25s linear;
+    }
+
+    .result-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 13px;
+      margin-bottom: 11px;
+    }
+    .result-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .backend-tag {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(66, 133, 244, 0.18);
+      color: #93c5fd;
+    }
+    .result-loc {
+      font-size: 1.06rem;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 4px;
+    }
+    .result-meta {
+      font-size: 0.82rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .result-meta a {
+      color: var(--cyan);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .result-meta a:hover { text-decoration: underline; }
+    .chip-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+    .chip {
+      font-size: 0.75rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #bae6fd;
+    }
+    .chip.maps {
+      background: rgba(52, 168, 83, 0.14);
+      border-color: rgba(52, 168, 83, 0.4);
+      color: #bbf7d0;
+    }
+    .chip.privacy {
+      background: rgba(251, 188, 5, 0.15);
+      border-color: rgba(251, 188, 5, 0.45);
+      color: #fde68a;
+    }
+    .clue-grid {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px dashed var(--border);
+      display: grid;
+      gap: 6px;
+      font-size: 0.78rem;
+    }
+    .clue-cat {
+      color: #cbd5f5;
+    }
+    .clue-cat strong {
+      color: var(--cyan);
+      text-transform: uppercase;
+      font-size: 0.7rem;
+      letter-spacing: 0.04em;
+      margin-right: 6px;
+    }
+    .err-box {
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: rgba(234, 67, 53, 0.15);
+      border: 1px solid rgba(234, 67, 53, 0.45);
+      color: #fecaca;
+      font-size: 0.85rem;
+      margin-bottom: 10px;
+    }
+
+    .log-box {
+      margin-top: 14px;
+      background: #070b17;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.76rem;
+      color: #93a4cc;
+      max-height: 170px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+    }
+
+    footer {
+      margin-top: 26px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="disclaimer-bar" role="alert">
+    <div class="disclaimer-inner">
+      <span class="disclaimer-badge">Testing Only</span>
+      <div class="disclaimer-text">
+        <strong>Experimental Testing Sandbox (__PUBLIC_URL__):</strong>
+        If you stumbled onto this page accidentally, please note this is a personal developer testing tool for evaluating
+        Google Cloud Vision and Gemini Search &amp; Maps Grounding on <em>public landmarks and locations</em>.
+        It is not a production service and comes with no guarantees. Do not upload private, sensitive, or personally identifiable images;
+        EXIF metadata is stripped before analysis and requests are rate-limited.
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="radar-dot"></div>
+        <div>
+          <h1>GEOFINDER</h1>
+          <div class="sub">v__APP_VERSION__ · Gemini Search &amp; Maps Grounding + Google Cloud Vision · Base: <code>__BASE_PATH__</code></div>
+        </div>
+      </div>
+      <div class="pill-row" id="healthPills">
+        <span class="pill">Checking server health...</span>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- Left: Camera & Upload Capture -->
+      <section class="card">
+        <h2>
+          <span>Camera &amp; Capture Unit</span>
+          <span class="sub" id="camStatus">Idle</span>
+        </h2>
+
+        <div class="viewport" id="viewport">
+          <video id="video" autoplay playsinline muted></video>
+          <img id="previewImg" alt="Captured preview" />
+          <div class="viewport-placeholder" id="placeholder">
+            Start your device camera below or upload/drop a landmark photo to test Google location recognition.
+          </div>
+          <div class="reticle"></div>
+          <div class="scan-line"></div>
+        </div>
+        <canvas id="captureCanvas" style="display:none;"></canvas>
+
+        <div class="controls">
+          <button id="btnStartCam" class="btn-primary">Start Camera</button>
+          <button id="btnStopCam" class="btn-danger" disabled>Stop</button>
+          <select id="cameraSelect" title="Select camera device" style="max-width: 190px;">
+            <option value="">Default Camera (Rear/Auto)</option>
+          </select>
+          <button id="btnCapture" class="btn-success" disabled>Capture &amp; Identify</button>
+          <label style="display:inline-flex; align-items:center;">
+            <input type="file" id="fileInput" accept="image/*" style="display:none;" />
+            <span class="pill" style="cursor:pointer; padding: 8px 12px; color: var(--text);">Upload Photo</span>
+          </label>
+        </div>
+
+        <div class="controls">
+          <select id="autoInterval" title="Auto-capture interval">
+            <option value="0">Auto-Capture: Off</option>
+            <option value="10">Every 10s</option>
+            <option value="30">Every 30s</option>
+            <option value="60">Every 60s</option>
+          </select>
+          <select id="autoDuration" title="Auto-capture stop duration">
+            <option value="0">Run until stopped</option>
+            <option value="300">Stop after 5m</option>
+            <option value="1800">Stop after 30m</option>
+            <option value="3600">Stop after 1h</option>
+            <option value="18000">Stop after 5h</option>
+          </select>
+          <button id="btnAutoToggle" disabled>Start Timed Loop</button>
+        </div>
+
+        <div class="timer-bar" id="timerBar">
+          <div style="display:flex; justify-content:space-between; gap:8px;">
+            <span id="timerLabel">Loop active</span>
+            <span id="timerCountdown">Next capture: -</span>
+          </div>
+          <div class="progress-track"><div class="progress-fill" id="timerFill"></div></div>
+        </div>
+
+        <div class="options-grid">
+          <label class="check-label"><input type="checkbox" id="chkVision" checked /> Cloud Vision (Landmark + Web)</label>
+          <label class="check-label"><input type="checkbox" id="chkGemini" checked /> Gemini (Search + Maps Grounding)</label>
+          <label class="check-label"><input type="checkbox" id="chkDeep" checked /> Deep Micro-Clue Analysis (architecture, fixtures, sun/shadows, signage)</label>
+          <label class="check-label"><input type="checkbox" id="chkCompare" /> A/B Compare (Gemini without grounding)</label>
+          <label class="check-label"><input type="checkbox" id="chkDemo" /> Demo Mode (no API calls)</label>
+
+          <div class="field-group">
+            <label for="hintInput">Optional Maps Location Hint (lat, lon)</label>
+            <input type="text" id="hintInput" placeholder="e.g. 37.7749, -122.4194" />
+          </div>
+          <div class="field-group" id="tokenGroup" style="display:none;">
+            <label for="tokenInput">Access Token (required by host)</label>
+            <input type="password" id="tokenInput" placeholder="Enter X-GeoFinder-Token" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Results & Debug Log -->
+      <section class="card">
+        <h2>
+          <span>Geolocation Results</span>
+          <span class="sub" id="lastLatency">-</span>
+        </h2>
+
+        <div id="errorBanner" class="err-box" style="display:none;"></div>
+        <div id="resultsContainer">
+          <div class="sub" style="padding: 18px 4px;">
+            No frame analyzed yet. Start your camera or upload a photo to compare Google Cloud Vision and Gemini Search &amp; Maps Grounding.
+          </div>
+        </div>
+
+        <details style="margin-top:12px;">
+          <summary style="cursor:pointer; font-size:0.84rem; color:var(--muted);">Raw JSON Response</summary>
+          <pre id="rawJson" class="log-box" style="margin-top:8px;">{}</pre>
+        </details>
+
+        <div class="log-box" id="debugLog" aria-live="polite"></div>
+      </section>
+    </div>
+
+    <footer>
+      <div>GeoFinder Web Testing Interface · Hosted for evaluation at <strong>__PUBLIC_URL__</strong></div>
+      <div>EXIF metadata stripped · <code>noindex, nofollow</code> · For public landmark testing only</div>
+    </footer>
+  </div>
+
+  <script>
+    const INITIAL_DEMO_MODE = __DEMO_MODE__;
+    const TOKEN_REQUIRED = __TOKEN_REQUIRED__;
+
+    const video = document.getElementById("video");
+    const previewImg = document.getElementById("previewImg");
+    const placeholder = document.getElementById("placeholder");
+    const viewport = document.getElementById("viewport");
+    const canvas = document.getElementById("captureCanvas");
+    const camStatus = document.getElementById("camStatus");
+    const cameraSelect = document.getElementById("cameraSelect");
+    const btnStartCam = document.getElementById("btnStartCam");
+    const btnStopCam = document.getElementById("btnStopCam");
+    const btnCapture = document.getElementById("btnCapture");
+    const btnAutoToggle = document.getElementById("btnAutoToggle");
+    const fileInput = document.getElementById("fileInput");
+    const chkVision = document.getElementById("chkVision");
+    const chkGemini = document.getElementById("chkGemini");
+    const chkDeep = document.getElementById("chkDeep");
+    const chkCompare = document.getElementById("chkCompare");
+    const chkDemo = document.getElementById("chkDemo");
+    const hintInput = document.getElementById("hintInput");
+    const tokenInput = document.getElementById("tokenInput");
+    const tokenGroup = document.getElementById("tokenGroup");
+    const resultsContainer = document.getElementById("resultsContainer");
+    const errorBanner = document.getElementById("errorBanner");
+    const rawJson = document.getElementById("rawJson");
+    const lastLatency = document.getElementById("lastLatency");
+    const debugLog = document.getElementById("debugLog");
+    const healthPills = document.getElementById("healthPills");
+    const timerBar = document.getElementById("timerBar");
+    const timerLabel = document.getElementById("timerLabel");
+    const timerCountdown = document.getElementById("timerCountdown");
+    const timerFill = document.getElementById("timerFill");
+
+    chkDemo.checked = INITIAL_DEMO_MODE;
+    if (TOKEN_REQUIRED) tokenGroup.style.display = "flex";
+
+    let activeStream = null;
+    let inFlight = false;
+    let loopTimer = null;
+    let loopStartedAt = 0;
+    let loopDurationMs = 0;
+    let loopIntervalMs = 0;
+    let nextCaptureAt = 0;
+
+    function logLine(msg) {
+      const ts = new Date().toLocaleTimeString();
+      debugLog.textContent = `[${ts}] ${msg}\n` + debugLog.textContent;
+    }
+
+    function showError(msg) {
+      if (!msg) {
+        errorBanner.style.display = "none";
+        return;
+      }
+      errorBanner.textContent = msg;
+      errorBanner.style.display = "block";
+    }
+
+    async function loadHealth() {
+      try {
+        const resp = await fetch("./api/health");
+        const data = await resp.json();
+        healthPills.innerHTML = "";
+        const addPill = (text, cls = "") => {
+          const el = document.createElement("span");
+          el.className = "pill " + cls;
+          el.textContent = text;
+          healthPills.appendChild(el);
+        };
+        addPill(data.demo_mode ? "Server: Demo Mode" : "Server: Live Ready", data.demo_mode ? "warn" : "ok");
+        addPill(`Model: ${data.gemini_model}`);
+        addPill(`Rate Limit: ${data.rate_limit_per_min}/min`);
+        for (const [name, info] of Object.entries(data.backends || {})) {
+          addPill(`${name}: ${info.ready ? "ready" : "unconfigured"}`, info.ready ? "ok" : "warn");
+        }
+        logLine(`Connected to GeoFinder v${data.version} (${data.runtime.os}, Python ${data.runtime.python})`);
+      } catch (err) {
+        logLine(`Health check failed: ${err}`);
+      }
+    }
+
+    async function refreshCameraDevices() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter(d => d.kind === "videoinput");
+      const current = cameraSelect.value;
+      cameraSelect.innerHTML = '<option value="">Default Camera (Rear/Auto)</option>';
+      cams.forEach((cam, idx) => {
+        const opt = document.createElement("option");
+        opt.value = cam.deviceId;
+        opt.textContent = cam.label || `Camera ${idx + 1}`;
+        cameraSelect.appendChild(opt);
+      });
+      if (current) cameraSelect.value = current;
+    }
+
+    async function startCamera() {
+      showError("");
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError("Browser camera API unavailable. Ensure you are using HTTPS (e.g. https://geleus.io/geofinder) or localhost, or use Upload Photo.");
+        return;
+      }
+      stopCamera();
+      const deviceId = cameraSelect.value;
+      const constraints = {
+        video: deviceId
+          ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      };
+      try {
+        activeStream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = activeStream;
+        video.style.display = "block";
+        previewImg.style.display = "none";
+        placeholder.style.display = "none";
+        btnStopCam.disabled = false;
+        btnCapture.disabled = false;
+        btnAutoToggle.disabled = false;
+        camStatus.textContent = "Camera live";
+        await refreshCameraDevices();
+        logLine("Camera stream started.");
+      } catch (err) {
+        showError(`Camera error: ${err.message || err}. You can still use Upload Photo.`);
+        logLine(`Camera start failed: ${err}`);
+      }
+    }
+
+    function stopCamera() {
+      stopAutoLoop();
+      if (activeStream) {
+        activeStream.getTracks().forEach(t => t.stop());
+        activeStream = null;
+      }
+      video.srcObject = null;
+      video.style.display = "none";
+      btnStopCam.disabled = true;
+      btnCapture.disabled = true;
+      btnAutoToggle.disabled = true;
+      if (previewImg.style.display === "none") {
+        placeholder.style.display = "block";
+      }
+      camStatus.textContent = "Stopped";
+    }
+
+    function parseLocationHint() {
+      const val = hintInput.value.trim();
+      if (!val) return null;
+      const parts = val.split(",").map(s => Number(s.trim()));
+      if (parts.length !== 2 || parts.some(Number.isNaN)) {
+        throw new Error("Location hint must be 'latitude, longitude' (e.g. 37.7749, -122.4194).");
+      }
+      return { latitude: parts[0], longitude: parts[1] };
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function renderPredictions(data) {
+      lastLatency.textContent = `${data.frame_id} · ${data.total_latency_ms}ms · ${data.image.width}x${data.image.height}`;
+      rawJson.textContent = JSON.stringify(data, null, 2);
+      resultsContainer.innerHTML = "";
+
+      for (const pred of data.predictions || []) {
+        const card = document.createElement("div");
+        card.className = "result-card";
+        const locParts = [pred.location_name, pred.region, pred.country].filter(Boolean);
+        const locText = pred.error
+          ? `Error: ${pred.error}`
+          : (locParts.length ? locParts.join(", ") : "(No public landmark identified)");
+        const confPct = pred.confidence != null ? `${Math.round(pred.confidence * 100)}%` : "n/a";
+        const mapsLink = pred.maps_url
+          ? `<a href="${escapeHtml(pred.maps_url)}" target="_blank" rel="noopener noreferrer">Open in Google Maps ↗</a>`
+          : "";
+        const coordText = pred.coordinates
+          ? `${pred.coordinates.latitude.toFixed(5)}, ${pred.coordinates.longitude.toFixed(5)}`
+          : "No coords";
+
+        let chips = "";
+        if (pred.privacy_scope === "broad_region_only") {
+          chips += `<span class="chip privacy">Private/Indoor Guardrail: Broad Region &amp; Style Only</span>`;
+        }
+        for (const q of pred.search_queries || []) {
+          chips += `<span class="chip">Search: ${escapeHtml(q)}</span>`;
+        }
+        for (const place of pred.maps_places || []) {
+          chips += `<span class="chip maps">Maps: ${escapeHtml(place)}</span>`;
+        }
+
+        let clueHtml = "";
+        const breakdown = pred.clue_breakdown || {};
+        const catEntries = Object.entries(breakdown).filter(([, arr]) => Array.isArray(arr) && arr.length);
+        if (catEntries.length) {
+          clueHtml = `<div class="clue-grid">` + catEntries.map(([cat, items]) =>
+            `<div class="clue-cat"><strong>${escapeHtml(cat.replace(/_/g, " "))}</strong>${items.map(escapeHtml).join(" · ")}</div>`
+          ).join("") + `</div>`;
+        }
+
+        card.innerHTML = `
+          <div class="result-head">
+            <span class="backend-tag">${escapeHtml(pred.backend)}</span>
+            <span class="sub">Conf: <strong>${escapeHtml(confPct)}</strong> · ${Math.round(pred.latency_ms)}ms</span>
+          </div>
+          <div class="result-loc">${escapeHtml(locText)}</div>
+          <div class="result-meta">
+            <span>${escapeHtml(coordText)}</span>
+            ${mapsLink}
+          </div>
+          ${pred.reasoning ? `<div class="sub">${escapeHtml(pred.reasoning)}</div>` : ""}
+          ${clueHtml}
+          ${chips ? `<div class="chip-list">${chips}</div>` : ""}
+        `;
+        resultsContainer.appendChild(card);
+      }
+    }
+
+    async function sendFrameForAnalysis(dataUrl, sourceLabel) {
+      if (inFlight) return;
+      showError("");
+
+      const backends = [];
+      if (chkVision.checked) backends.push("vision");
+      if (chkGemini.checked) backends.push("gemini");
+      if (!backends.length) {
+        showError("Select at least one backend (Cloud Vision or Gemini).");
+        return;
+      }
+
+      let locationHint = null;
+      try {
+        locationHint = parseLocationHint();
+      } catch (err) {
+        showError(err.message);
+        return;
+      }
+
+      inFlight = true;
+      viewport.classList.add("scanning");
+      btnCapture.disabled = true;
+      logLine(`Sending frame (${sourceLabel}) to [${backends.join(", ")}]${chkDemo.checked ? " (demo)" : ""}...`);
+
+      const headers = { "Content-Type": "application/json" };
+      if (tokenInput.value.trim()) {
+        headers["X-GeoFinder-Token"] = tokenInput.value.trim();
+      }
+
+      try {
+        const resp = await fetch("./api/analyze", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            image_base64: dataUrl,
+            source_label: sourceLabel,
+            backends,
+            analysis_mode: chkDeep.checked ? "deep" : "standard",
+            compare_search: chkCompare.checked,
+            use_google_maps: true,
+            demo_mode: chkDemo.checked,
+            location_hint: locationHint,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showError(data.error || `HTTP ${resp.status}`);
+          logLine(`Analyze error (HTTP ${resp.status}): ${data.error || "unknown"}`);
+          return;
+        }
+        renderPredictions(data);
+        logLine(`Completed ${data.frame_id} in ${data.total_latency_ms}ms.`);
+      } catch (err) {
+        showError(`Network error: ${err.message || err}`);
+        logLine(`Network error: ${err}`);
+      } finally {
+        inFlight = false;
+        viewport.classList.remove("scanning");
+        btnCapture.disabled = !activeStream;
+      }
+    }
+
+    function captureFromVideo() {
+      if (!activeStream || !video.videoWidth) return;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+      sendFrameForAnalysis(dataUrl, "web:camera");
+    }
+
+    function stopAutoLoop() {
+      if (loopTimer) {
+        clearInterval(loopTimer);
+        loopTimer = null;
+      }
+      timerBar.classList.remove("active");
+      btnAutoToggle.textContent = "Start Timed Loop";
+    }
+
+    function toggleAutoLoop() {
+      if (loopTimer) {
+        stopAutoLoop();
+        logLine("Timed capture loop stopped by user.");
+        return;
+      }
+      const intervalSec = Number(document.getElementById("autoInterval").value);
+      const durationSec = Number(document.getElementById("autoDuration").value);
+      if (intervalSec <= 0) {
+        showError("Choose an Auto-Capture interval (e.g. Every 10s or Every 30s) first.");
+        return;
+      }
+      showError("");
+      loopIntervalMs = intervalSec * 1000;
+      loopDurationMs = durationSec * 1000;
+      loopStartedAt = Date.now();
+      nextCaptureAt = Date.now();
+      timerBar.classList.add("active");
+      btnAutoToggle.textContent = "Stop Timed Loop";
+      logLine(`Started timed loop: every ${intervalSec}s (${durationSec ? durationSec + "s limit" : "indefinite"}).`);
+
+      loopTimer = setInterval(() => {
+        const now = Date.now();
+        if (loopDurationMs > 0) {
+          const elapsed = now - loopStartedAt;
+          if (elapsed >= loopDurationMs) {
+            stopAutoLoop();
+            logLine("Programmed capture duration elapsed; loop stopped cleanly.");
+            return;
+          }
+          const pct = Math.min(100, (elapsed / loopDurationMs) * 100);
+          timerFill.style.width = pct.toFixed(1) + "%";
+          timerLabel.textContent = `Loop active · ${pct.toFixed(0)}% elapsed`;
+        } else {
+          timerFill.style.width = "100%";
+          timerLabel.textContent = "Loop active · Running until stopped";
+        }
+
+        const remSec = Math.max(0, (nextCaptureAt - now) / 1000);
+        timerCountdown.textContent = `Next capture: ${remSec.toFixed(1)}s`;
+        if (now >= nextCaptureAt && !inFlight) {
+          nextCaptureAt = now + loopIntervalMs;
+          captureFromVideo();
+        }
+      }, 250);
+    }
+
+    btnStartCam.addEventListener("click", startCamera);
+    btnStopCam.addEventListener("click", stopCamera);
+    cameraSelect.addEventListener("change", () => { if (activeStream) startCamera(); });
+    btnCapture.addEventListener("click", captureFromVideo);
+    btnAutoToggle.addEventListener("click", toggleAutoLoop);
+
+    fileInput.addEventListener("change", (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        previewImg.src = reader.result;
+        previewImg.style.display = "block";
+        video.style.display = "none";
+        placeholder.style.display = "none";
+        sendFrameForAnalysis(reader.result, `web:upload:${file.name}`);
+      };
+      reader.readAsDataURL(file);
+    });
+
+    loadHealth();
+  </script>
+</body>
+</html>
