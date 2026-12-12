@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -31,6 +33,13 @@ from .logging_setup import configure_logging
 from .runner import CaptureRecord, SessionRunner
 from .scene import CapturedFrame, FrameValidator
 from .ui import (
+    BOLD,
+    CYAN,
+    DIM,
+    G_BLUE,
+    G_RED,
+    G_YELLOW,
+    WHITE,
     LiveDashboard,
     Spinner,
     enable_windows_ansi,
@@ -40,6 +49,7 @@ from .ui import (
     render_summary_box,
     should_animate,
     should_use_color,
+    style,
 )
 from .web import WebServerConfig, serve_forever
 
@@ -361,7 +371,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     )
     runner = SessionRunner(cfg, dashboard=dashboard)
     if dashboard is not None:
-        dashboard._snap.session_id = runner.session_id
+        dashboard.set_session_id(runner.session_id)
     summary = runner.run()
     print("\n" + render_summary_box(summary, color=color))
     return 0 if summary.state == "COMPLETED" else 1
@@ -369,8 +379,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
     animate, color = _maybe_show_banner(args)
-    cfg = _build_app_config(args)
     target = Path(args.target)
+    if not target.exists():
+        raise CameraError(f"No such file or folder: {target}")
+    cfg = _build_app_config(args)
     validator = FrameValidator(
         min_width=cfg.camera.min_frame_width,
         min_height=cfg.camera.min_frame_height,
@@ -405,7 +417,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     records: list[CaptureRecord] = []
     runner = SessionRunner(fast_cfg, frame_source=source, on_capture=records.append, dashboard=dashboard)
     if dashboard is not None:
-        dashboard._snap.session_id = runner.session_id
+        dashboard.set_session_id(runner.session_id)
     summary = runner.run()
     print("\n" + render_summary_box(summary, color=color))
     return 0 if summary.state == "COMPLETED" else 1
@@ -446,7 +458,7 @@ def _cmd_demo(args: argparse.Namespace) -> int:
     )
     runner = SessionRunner(cfg, frame_source=source, backends=backends, dashboard=dashboard)
     if dashboard is not None:
-        dashboard._snap.session_id = runner.session_id
+        dashboard.set_session_id(runner.session_id)
     summary = runner.run()
     print("\n" + render_summary_box(summary, color=color))
     return 0 if summary.state == "COMPLETED" else 1
@@ -454,8 +466,6 @@ def _cmd_demo(args: argparse.Namespace) -> int:
 
 def _cmd_web(args: argparse.Namespace) -> int:
     _maybe_show_banner(args)
-    import os
-
     token = args.access_token or os.getenv("GEOFINDER_WEB_TOKEN")
     cfg = WebServerConfig(
         host=args.host,
@@ -480,185 +490,290 @@ def _cmd_web(args: argparse.Namespace) -> int:
     return 0
 
 
+class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Wider option column and terminal-aware width so help reads as a table."""
+
+    def __init__(self, prog: str) -> None:
+        import shutil
+
+        width = min(100, shutil.get_terminal_size((100, 24)).columns - 2)
+        super().__init__(prog, max_help_position=30, width=width)
+
+    def _format_action(self, action: argparse.Action) -> str:
+        # Drop argparse's "<command>" header row and list the subcommands directly.
+        if isinstance(action, argparse._SubParsersAction):
+            return "".join(self._format_action(sub) for sub in action._get_subactions())
+        return super()._format_action(action)
+
+
+def _examples(*lines: str) -> str:
+    return "examples:\n" + "\n".join(f"  {line}" if line else "" for line in lines)
+
+
 def _add_ui_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--plain", action="store_true", help="Disable animations and colors (CI/log-friendly).")
-    parser.add_argument("--no-banner", action="store_true", help="Skip the startup splash banner.")
-    parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
+    group = parser.add_argument_group("display")
+    group.add_argument("--plain", action="store_true", help="No animation or color (CI, Docker, log files).")
+    group.add_argument("--no-banner", action="store_true", help="Skip the startup banner.")
+    group.add_argument("--no-color", action="store_true", help="Disable ANSI colors (also honors NO_COLOR).")
 
 
 def _add_shared_run_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--config", type=Path, default=None, help="Optional JSON configuration file.")
-    parser.add_argument(
+    sched = parser.add_argument_group("schedule")
+    sched.add_argument(
         "-d",
         "--duration",
         default=None,
-        help="How long to run (e.g. '5h', '30m', '2h30m', '90s'). Shorthand '--5h' also works. Omit to run until Ctrl+C.",
+        metavar="TIME",
+        help="How long to run: 90s, 30m, 5h, 2h30m. Shorthand: --5h. Default: until Ctrl+C.",
     )
-    parser.add_argument(
-        "--until",
-        default=None,
-        help="ISO-8601 stop timestamp (e.g. '2026-12-12T08:00:00'). Mutually exclusive with --duration.",
-    )
-    parser.add_argument(
-        "-i",
-        "--interval",
-        default=None,
-        help="Capture interval between frames (e.g. '30s', '2m'). Default: 30s.",
-    )
-    parser.add_argument("--max-captures", type=int, default=None, help="Stop after N capture cycles.")
-    parser.add_argument("--heartbeat", default=None, help="Status heartbeat interval (default: 60s).")
+    sched.add_argument("--until", default=None, metavar="ISO", help="Stop at a timestamp, e.g. 2026-12-12T08:00.")
+    sched.add_argument("-i", "--interval", default=None, metavar="TIME", help="Time between captures (default: 30s).")
+    sched.add_argument("--max-captures", type=int, default=None, metavar="N", help="Stop after N captures.")
+    sched.add_argument("--heartbeat", default=None, metavar="TIME", help="Status log interval (default: 60s).")
 
-    parser.add_argument(
+    cam = parser.add_argument_group("camera")
+    cam.add_argument(
         "-c",
         "--camera",
         default=None,
-        help="Camera source: 'auto' (default), device index ('0'), RTSP URL, video/image path, or 'mock'.",
+        metavar="SRC",
+        help="auto (default), device index, RTSP URL, video/image path, folder, or mock.",
     )
-    parser.add_argument("--max-probe-index", type=int, default=None, help="Max camera index to probe (default: 8).")
-    parser.add_argument("--width", type=int, default=None, help="Requested capture width.")
-    parser.add_argument("--height", type=int, default=None, help="Requested capture height.")
-    parser.add_argument("--warmup-frames", type=int, default=None, help="Warmup frames to discard on open (default: 3).")
-    parser.add_argument("--reconnect-attempts", type=int, default=None, help="Reconnect attempts on camera drop (default: 5).")
-    parser.add_argument(
+    cam.add_argument("--max-probe-index", type=int, default=None, metavar="N", help="Highest device index to probe (default: 8).")
+    cam.add_argument("--width", type=int, default=None, metavar="PX", help="Requested capture width.")
+    cam.add_argument("--height", type=int, default=None, metavar="PX", help="Requested capture height.")
+    cam.add_argument("--warmup-frames", type=int, default=None, metavar="N", help="Frames to discard after opening (default: 3).")
+    cam.add_argument("--reconnect-attempts", type=int, default=None, metavar="N", help="Reconnects after a camera drop (default: 5).")
+    cam.add_argument(
         "--min-brightness",
         type=float,
         default=None,
-        help="Minimum frame brightness 0-255 to reject covered/black frames (default: 4.0).",
+        metavar="0-255",
+        help="Reject darker frames, e.g. a covered lens (default: 4).",
     )
-    parser.add_argument(
+    cam.add_argument(
         "--min-scene-change",
         type=float,
         default=None,
-        help="Skip unchanged frames below normalized pixel diff 0.0-1.0 (e.g. 0.03 saves API calls).",
+        metavar="0-1",
+        help="Skip frames that changed less than this (0.03 saves API calls).",
     )
 
-    parser.add_argument(
+    be = parser.add_argument_group("analysis")
+    be.add_argument(
         "--backends",
         default=None,
-        help="Comma-separated backends: all (vision,gemini), vision, gemini, gemini-no-search, mock.",
+        metavar="LIST",
+        help="Comma list: vision, gemini, gemini-no-search, mock, or all (default).",
     )
-    parser.add_argument(
-        "--compare-search",
-        action="store_true",
-        help="Also run Gemini WITHOUT Google Search/Maps grounding for A/B comparison.",
-    )
-    parser.add_argument("--gemini-model", default=None, help="Gemini model ID (default: gemini-2.5-flash).")
-    parser.add_argument(
+    be.add_argument("--compare-search", action="store_true", help="Also run Gemini without grounding, for A/B.")
+    be.add_argument("--gemini-model", default=None, metavar="ID", help="Gemini model (default: gemini-2.5-flash).")
+    be.add_argument(
         "--analysis-mode",
         default=None,
         choices=["standard", "deep"],
-        help="Clue analysis depth: 'deep' (default, inspects architecture/fixtures/outlets/signage) or 'standard'.",
+        help="deep (default) reads fixtures, signage, shadows; standard is faster.",
     )
-    parser.add_argument(
-        "--no-maps-grounding",
-        action="store_true",
-        help="Disable Google Maps grounding tool (keep Google Search grounding only).",
-    )
-    parser.add_argument(
-        "--location-hint",
-        default=None,
-        help="Optional 'LAT,LON' retrieval bias passed to Google Maps grounding (e.g. '37.7749,-122.4194').",
-    )
-    parser.add_argument(
-        "--thinking-budget",
-        type=int,
-        default=None,
-        help="Optional Gemini thinking token budget (0-24576).",
-    )
-    parser.add_argument("--vision-max-results", type=int, default=None, help="Max Cloud Vision landmarks (default: 5).")
-    parser.add_argument("--timeout", type=float, default=None, help="Backend request timeout in seconds (default: 45).")
-    parser.add_argument("--max-retries", type=int, default=None, help="Retries per transient backend failure (default: 2).")
-    parser.add_argument("--sequential", action="store_true", help="Run backends sequentially instead of in parallel.")
-    parser.add_argument("--dry-run", action="store_true", help="Run full pipeline without calling external APIs.")
+    be.add_argument("--no-maps-grounding", action="store_true", help="Use Google Search grounding only.")
+    be.add_argument("--location-hint", default=None, metavar="LAT,LON", help="Bias Maps grounding near a point.")
+    be.add_argument("--thinking-budget", type=int, default=None, metavar="N", help="Gemini thinking tokens (0-24576).")
+    be.add_argument("--vision-max-results", type=int, default=None, metavar="N", help="Cloud Vision landmarks to keep (default: 5).")
+    be.add_argument("--timeout", type=float, default=None, metavar="SEC", help="Per-request timeout (default: 45).")
+    be.add_argument("--max-retries", type=int, default=None, metavar="N", help="Retries on transient errors (default: 2).")
+    be.add_argument("--sequential", action="store_true", help="Call backends one at a time instead of in parallel.")
+    be.add_argument("--dry-run", action="store_true", help="Run the whole pipeline without calling any API.")
 
-    parser.add_argument("-o", "--output-dir", default=None, help="Directory for session outputs & logs.")
-    parser.add_argument("--save-frames", action="store_true", help="Save processed camera snapshots to session/frames/.")
-    parser.add_argument("--max-saved-frames", type=int, default=None, help="Max retained snapshots per session (default: 500).")
-    parser.add_argument("--keep-exif", action="store_true", help="Do not strip EXIF metadata before API upload.")
-    parser.add_argument("--include-raw", action="store_true", help="Include raw API payloads in events.jsonl.")
-
-    parser.add_argument("--log-level", default=None, choices=["DEBUG", "INFO", "WARNING", "ERROR"], help="Console log level.")
-    parser.add_argument("-v", "--verbose", action="store_true", help="Shorthand for --log-level DEBUG.")
+    out = parser.add_argument_group("output")
+    out.add_argument("--config", type=Path, default=None, metavar="FILE", help="Load settings from a JSON file.")
+    out.add_argument("-o", "--output-dir", default=None, metavar="DIR", help="Where sessions go (default: ./geofinder_sessions).")
+    out.add_argument("--save-frames", action="store_true", help="Keep analyzed snapshots in <session>/frames/.")
+    out.add_argument("--max-saved-frames", type=int, default=None, metavar="N", help="Snapshot cap per session (default: 500).")
+    out.add_argument("--keep-exif", action="store_true", help="Send images with EXIF intact (stripped by default).")
+    out.add_argument("--include-raw", action="store_true", help="Store raw API responses in events.jsonl.")
+    out.add_argument("--log-level", default=None, choices=["DEBUG", "INFO", "WARNING", "ERROR"], help="Console log level.")
+    out.add_argument("-v", "--verbose", action="store_true", help="Same as --log-level DEBUG.")
     _add_ui_args(parser)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="geofinder",
+        formatter_class=_HelpFormatter,
         description=(
-            "OS-agnostic animated camera geolocation CLI powered by Gemini Search & Maps Grounding "
-            "and Google Cloud Vision (e.g. `geofinder --5h --interval 30s`)."
+            "Point a camera at the world and find out where it is.\n"
+            "Runs Gemini (with Google Search + Maps grounding) and Google Cloud Vision side by side."
+        ),
+        epilog=_examples(
+            "geofinder demo                     # try it, no camera or keys needed",
+            "geofinder doctor                   # check keys, cameras, disk",
+            "geofinder --2h --interval 30s      # watch the default camera for 2 hours",
+            "geofinder inspect ./photos         # geolocate images once",
+            "geofinder web --demo-mode          # browser UI at http://127.0.0.1:8080/geofinder/",
+            "",
+            "Run 'geofinder <command> -h' for a command's options.",
         ),
     )
     parser.add_argument("--version", action="version", version=f"geofinder {__version__}")
 
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = parser.add_subparsers(dest="command", required=True, metavar="<command>", title="commands")
 
-    p_run = subparsers.add_parser("run", help="Run continuous or timed camera geolocation (default command).")
+    p_run = subparsers.add_parser(
+        "run",
+        help="Watch a camera on a timer (default; 'geofinder --5h' means 'geofinder run --5h')",
+        formatter_class=_HelpFormatter,
+        usage="geofinder [run] [options]",
+        description="Capture frames on an interval and geolocate each one until the time is up or you press Ctrl+C.",
+        epilog=_examples(
+            "geofinder --5h",
+            "geofinder --2h30m --interval 15s --min-scene-change 0.03 --save-frames",
+            "geofinder --until 2026-12-12T08:00 --interval 1m",
+            "geofinder --interval 30s --compare-search",
+            "geofinder run --camera ./images --dry-run",
+        ),
+    )
     _add_shared_run_args(p_run)
-    p_run.add_argument("--validate-only", action="store_true", help="Validate config & environment then exit.")
+    p_run.add_argument("--validate-only", action="store_true", help="Check the configuration and exit.")
     p_run.set_defaults(func=_cmd_run)
 
-    p_cams = subparsers.add_parser("cameras", help="Discover and probe attached camera units.")
-    p_cams.add_argument("--max-probe-index", type=int, default=8, help="Max index to probe (default: 8).")
-    p_cams.add_argument("-v", "--verbose", action="store_true", help="Enable debug probe logging.")
-    _add_ui_args(p_cams)
-    p_cams.set_defaults(func=_cmd_cameras)
-
-    p_doc = subparsers.add_parser("doctor", help="Run full environment, camera, credential, and disk diagnostics.")
-    _add_shared_run_args(p_doc)
-    p_doc.add_argument("--skip-camera-probe", action="store_true", help="Skip live camera probing.")
-    p_doc.set_defaults(func=_cmd_doctor)
-
-    p_ins = subparsers.add_parser("inspect", help="Inspect a single image or directory of images once.")
-    p_ins.add_argument("target", type=Path, help="Image file or directory path.")
+    p_ins = subparsers.add_parser(
+        "inspect",
+        help="Geolocate one image or a folder of images",
+        formatter_class=_HelpFormatter,
+        usage="geofinder inspect <image-or-folder> [options]",
+        description="Run every image through the backends once and write a session report.",
+        epilog=_examples("geofinder inspect photo.jpg", "geofinder inspect ./photos --backends gemini"),
+    )
+    p_ins.add_argument("target", type=Path, help="Image file or folder.")
     _add_shared_run_args(p_ins)
     p_ins.set_defaults(func=_cmd_inspect)
 
-    p_demo = subparsers.add_parser("demo", help="Run an animated live showcase (no camera or API keys needed).")
-    p_demo.add_argument("--frames", type=int, default=3, help="Number of showcase scenes (default: 3).")
-    p_demo.add_argument("--fast", action="store_true", help="Run demo without animation pacing delays.")
-    p_demo.add_argument("-o", "--output-dir", default=str(Path.cwd() / "geofinder_sessions"), help="Output directory.")
+    p_demo = subparsers.add_parser(
+        "demo",
+        help="Animated showcase with sample landmarks (no camera or keys)",
+        formatter_class=_HelpFormatter,
+    )
+    p_demo.add_argument("--frames", type=int, default=3, metavar="N", help="Number of sample scenes (default: 3).")
+    p_demo.add_argument("--fast", action="store_true", help="Skip the pacing delays.")
+    p_demo.add_argument("-o", "--output-dir", default=str(Path.cwd() / "geofinder_sessions"), metavar="DIR", help="Output directory.")
     _add_ui_args(p_demo)
     p_demo.set_defaults(func=_cmd_demo)
 
-    p_web = subparsers.add_parser("web", help="Launch the camera-enabled web UI (compatible with geleus.io/geofinder).")
-    p_web.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1; use 0.0.0.0 in containers).")
-    p_web.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080).")
-    p_web.add_argument("--base-path", default="/geofinder", help="URL subpath mount (default: /geofinder; use '/' for root).")
-    p_web.add_argument("--public-url", default="https://geleus.io/geofinder", help="Public URL shown in testing disclaimer.")
-    p_web.add_argument("--gemini-model", default="gemini-2.5-flash", help="Gemini model ID (default: gemini-2.5-flash).")
-    p_web.add_argument(
-        "--analysis-mode",
-        default="deep",
-        choices=["standard", "deep"],
-        help="Default clue analysis depth: 'deep' (micro-clues) or 'standard'.",
+    p_doc = subparsers.add_parser(
+        "doctor",
+        help="Check Python, OpenCV, cameras, API keys, and disk",
+        formatter_class=_HelpFormatter,
+        usage="geofinder doctor [options]",
+        description="Preflight checks. Exits 1 if anything fails, so it works in CI.",
     )
-    p_web.add_argument("--no-maps-grounding", action="store_true", help="Disable Google Maps grounding tool.")
-    p_web.add_argument("--thinking-budget", type=int, default=None, help="Optional Gemini thinking token budget.")
-    p_web.add_argument("--vision-max-results", type=int, default=5, help="Max Cloud Vision landmarks.")
-    p_web.add_argument("--timeout", type=float, default=45.0, help="Backend request timeout in seconds.")
-    p_web.add_argument("--max-retries", type=int, default=2, help="Retries per transient backend failure.")
-    p_web.add_argument("--rate-limit", type=int, default=20, help="Max analyze requests per IP per minute (default: 20).")
-    p_web.add_argument("--trust-proxy", action="store_true", help="Trust X-Forwarded-For and stripped subpath behind Nginx/Caddy.")
-    p_web.add_argument("--access-token", default=None, help="Optional passcode required in X-GeoFinder-Token (or GEOFINDER_WEB_TOKEN).")
-    p_web.add_argument("--demo-mode", action="store_true", help="Run web UI with simulated demo responses (no API charges).")
-    p_web.add_argument("--log-dir", default=None, help="Optional directory for rotating web server logs.")
-    p_web.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"], help="Log level.")
-    p_web.add_argument("-v", "--verbose", action="store_true", help="Enable DEBUG logging.")
+    p_doc.add_argument("--skip-camera-probe", action="store_true", help="Don't open camera devices.")
+    _add_shared_run_args(p_doc)
+    p_doc.set_defaults(func=_cmd_doctor)
+
+    p_cams = subparsers.add_parser("cameras", help="List cameras attached to this machine", formatter_class=_HelpFormatter)
+    p_cams.add_argument("--max-probe-index", type=int, default=8, metavar="N", help="Highest device index to probe (default: 8).")
+    p_cams.add_argument("-v", "--verbose", action="store_true", help="Log each probe.")
+    _add_ui_args(p_cams)
+    p_cams.set_defaults(func=_cmd_cameras)
+
+    p_web = subparsers.add_parser(
+        "web",
+        help="Serve the browser UI (camera capture, uploads, side-by-side results)",
+        formatter_class=_HelpFormatter,
+        usage="geofinder web [options]",
+        description="Zero-dependency web server for the browser UI. Mounts at --base-path, ready for a reverse proxy.",
+        epilog=_examples(
+            "geofinder web --demo-mode",
+            "geofinder web --base-path / --port 9000",
+            "geofinder web --trust-proxy --public-url https://example.com/geofinder --rate-limit 20",
+        ),
+    )
+    srv = p_web.add_argument_group("server")
+    srv.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1; 0.0.0.0 in containers).")
+    srv.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080).")
+    srv.add_argument("--base-path", default="/geofinder", metavar="PATH", help="URL prefix (default: /geofinder; '/' for root).")
+    srv.add_argument("--public-url", default="https://geleus.io/geofinder", metavar="URL", help="Public URL shown in the page notice.")
+    srv.add_argument("--trust-proxy", action="store_true", help="Trust X-Forwarded-For from Nginx/Caddy.")
+    srv.add_argument("--rate-limit", type=int, default=20, metavar="N", help="Analyze requests per IP per minute (default: 20).")
+    srv.add_argument("--access-token", default=None, metavar="TOKEN", help="Require a passcode (or set GEOFINDER_WEB_TOKEN).")
+    srv.add_argument("--demo-mode", action="store_true", help="Serve canned results; no API calls or charges.")
+    ana = p_web.add_argument_group("analysis")
+    ana.add_argument("--gemini-model", default="gemini-2.5-flash", metavar="ID", help="Gemini model (default: gemini-2.5-flash).")
+    ana.add_argument("--analysis-mode", default="deep", choices=["standard", "deep"], help="Default analysis depth.")
+    ana.add_argument("--no-maps-grounding", action="store_true", help="Use Google Search grounding only.")
+    ana.add_argument("--thinking-budget", type=int, default=None, metavar="N", help="Gemini thinking tokens.")
+    ana.add_argument("--vision-max-results", type=int, default=5, metavar="N", help="Cloud Vision landmarks to keep.")
+    ana.add_argument("--timeout", type=float, default=45.0, metavar="SEC", help="Per-request timeout.")
+    ana.add_argument("--max-retries", type=int, default=2, metavar="N", help="Retries on transient errors.")
+    logs = p_web.add_argument_group("logging")
+    logs.add_argument("--log-dir", default=None, metavar="DIR", help="Write rotating server logs here.")
+    logs.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"], help="Log level.")
+    logs.add_argument("-v", "--verbose", action="store_true", help="Same as --log-level DEBUG.")
     _add_ui_args(p_web)
     p_web.set_defaults(func=_cmd_web)
 
     return parser
 
 
+_COMMAND_SUMMARY = [
+    ("demo", "Animated showcase, no camera or keys needed"),
+    ("doctor", "Check Python, OpenCV, cameras, API keys, disk"),
+    ("cameras", "List attached cameras"),
+    ("run", "Watch a camera: geofinder --2h --interval 30s"),
+    ("inspect", "Geolocate an image or folder: geofinder inspect ./photos"),
+    ("web", "Browser UI: geofinder web --demo-mode"),
+]
+
+
+def _print_welcome() -> int:
+    """What a bare `geofinder` prints: a short map of the tool instead of silently opening a camera."""
+    animate = should_animate()
+    color = should_use_color()
+    play_banner(animate=animate, color=color)
+
+    def key_state(var: str, alt: str = "") -> str:
+        if os.getenv(var) or (alt and os.getenv(alt)):
+            return style("● set", G_BLUE, enabled=color)
+        return style("○ not set", G_YELLOW, enabled=color)
+
+    print(style("  Commands", BOLD, WHITE, enabled=color))
+    for name, text in _COMMAND_SUMMARY:
+        print(f"    {style(f'{name:<9}', BOLD, CYAN, enabled=color)} {text}")
+    print()
+    print(style("  API keys", BOLD, WHITE, enabled=color))
+    print(f"    GEMINI_API_KEY               {key_state('GEMINI_API_KEY')}")
+    print(
+        f"    GOOGLE_CLOUD_VISION_API_KEY  "
+        f"{key_state('GOOGLE_CLOUD_VISION_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS')}"
+    )
+    print()
+    print(style("  Start with 'geofinder demo', or 'geofinder -h' for every option.", DIM, enabled=color))
+    return 0
+
+
 def _route_default_subcommand(argv: list[str]) -> list[str]:
-    if not argv:
-        return ["run"]
     first = argv[0]
     if first in SUBCOMMANDS or first in ("-h", "--help", "--version"):
         return argv
+    if not first.startswith("-"):
+        close = difflib.get_close_matches(first, sorted(SUBCOMMANDS), n=1, cutoff=0.6)
+        hint = f" Did you mean 'geofinder {close[0]}'?" if close else " Run 'geofinder -h' for the list."
+        raise ConfigurationError(f"Unknown command '{first}'.{hint}")
     return ["run", *argv]
+
+
+def _print_error(label: str, exc: GeoFinderError) -> None:
+    color = should_use_color(stream=sys.stderr)
+    errors = getattr(exc, "errors", None) or [str(exc)]
+    head = style(f"✖ {label}:", BOLD, G_RED, enabled=color)
+    if len(errors) == 1:
+        first, *rest = str(errors[0]).splitlines()
+        print(f"\n{head} {first}", file=sys.stderr)
+        for line in rest:
+            print(f"  {style(line.strip(), DIM, enabled=color)}", file=sys.stderr)
+    else:
+        print(f"\n{head}", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -666,23 +781,25 @@ def main(argv: Optional[list[str]] = None) -> int:
     _load_dotenv()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        if not raw_argv:
+            return _print_welcome()
         routed = _route_default_subcommand(raw_argv)
         normalized = normalize_shorthand_args(routed)
         parser = build_parser()
         args = parser.parse_args(normalized)
         return int(args.func(args))
     except ConfigurationError as exc:
-        print(f"\n[ERROR] {exc}", file=sys.stderr)
+        _print_error("error", exc)
         return exc.exit_code
     except CameraError as exc:
-        print(f"\n[CAMERA ERROR] {exc}", file=sys.stderr)
+        _print_error("camera", exc)
         return exc.exit_code
     except GeoFinderError as exc:
-        print(f"\n[ERROR] {exc}", file=sys.stderr)
+        _print_error("error", exc)
         return exc.exit_code
     except KeyboardInterrupt:
-        print("\nInterrupted by user.", file=sys.stderr)
-        return 0
+        print("\nInterrupted.", file=sys.stderr)
+        return 130
 
 
 if __name__ == "__main__":

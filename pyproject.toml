@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "geofinder"
 version = "1.0.0"
-description = "OS-agnostic, resilient camera geolocation CLI & service with structured logging, strict validation, and timed/continuous operation."
+description = "Geolocate camera frames and photos with Gemini (Search + Maps grounding) and Google Cloud Vision."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

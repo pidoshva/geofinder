@@ -18,7 +18,7 @@ from .backends import GeoBackend, GeoPrediction, build_backends
 from .camera import FrameSource, create_frame_source
 from .config import AppConfig
 from .duration import format_duration
-from .exceptions import CameraError, FrameValidationError
+from .exceptions import CameraError, FrameValidationError, GeoFinderError
 from .logging_setup import configure_logging, set_log_context
 from .scene import CapturedFrame, FrameValidator, SceneChangeDetector
 from .storage import SessionStore
@@ -210,7 +210,7 @@ class SessionRunner:
             if ready:
                 logger.info("Backend '%s' ready: %s", backend.name, msg)
             else:
-                logger.warning("Backend '%s' credential warning: %s", backend.name, msg)
+                logger.warning("%s not ready: %s", backend.name, msg)
 
         prev_signals = self._install_signal_handlers()
 
@@ -444,6 +444,13 @@ class SessionRunner:
 
             if self.state != SessionState.FAILED:
                 self.state = SessionState.COMPLETED
+        except GeoFinderError as exc:
+            # Expected failures (missing camera, bad path, missing OpenCV) are reported
+            # cleanly by the CLI; the traceback goes to the debug log file only.
+            self.state = SessionState.FAILED
+            self._stop_reason = "camera_error" if isinstance(exc, CameraError) else "error"
+            logger.debug("Session aborted: %s", exc, exc_info=True)
+            raise
         except Exception:
             self.state = SessionState.FAILED
             self._stop_reason = "unhandled_exception"

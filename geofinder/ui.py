@@ -184,6 +184,22 @@ def render_confidence_bar(confidence: Optional[float], *, color: bool = True) ->
     return f"{bar_color}{bar}{RESET} {pct}"
 
 
+def box_width(width: Optional[int] = None) -> int:
+    """Box width that fits the terminal: 68-108 columns, never wider than the window."""
+    term_w = shutil.get_terminal_size((96, 24)).columns
+    return min(width or max(68, min(term_w - 2, 108)), max(48, term_w - 1))
+
+
+def wrap_visible(text: str, width: int, *, indent: int = 0) -> list[str]:
+    """Word-wrap plain text to `width` columns; continuation lines get `indent` spaces."""
+    import textwrap
+
+    if width <= indent + 8 or len(text) <= width:
+        return [text]
+    lines = textwrap.wrap(text, width=width, subsequent_indent=" " * indent, break_on_hyphens=False)
+    return lines or [text]
+
+
 def render_box(
     title: str,
     body_lines: list[str],
@@ -192,8 +208,7 @@ def render_box(
     width: Optional[int] = None,
     color: bool = True,
 ) -> str:
-    term_w = shutil.get_terminal_size((96, 24)).columns
-    box_w = min(width or max(68, min(term_w - 2, 108)), max(48, term_w - 1))
+    box_w = box_width(width)
     inner_w = box_w - 4
 
     border = (lambda s: style(s, G_BLUE, enabled=color))
@@ -358,6 +373,10 @@ class LiveDashboard:
         self._latest_preds: dict[str, GeoPrediction] = {}
         self._activity: deque[str] = deque(maxlen=4)
 
+    def set_session_id(self, session_id: str) -> None:
+        with self._lock:
+            self._snap.session_id = session_id
+
     def start(self) -> None:
         enable_windows_ansi()
         with self._lock:
@@ -440,7 +459,7 @@ class LiveDashboard:
             self._activity.appendleft(
                 f"{style(ts, DIM, enabled=self._color)} "
                 f"{style('✔', G_GREEN, enabled=self._color)} {record.frame_id}  "
-                f"{best_loc} ({len(record.predictions)} backend(s), {max_lat:.0f}ms)"
+                f"{best_loc}  {style(f'· {len(record.predictions)} backends · {max_lat:.0f}ms', DIM, enabled=self._color)}"
             )
 
     def _build_frame(self) -> str:
@@ -467,24 +486,32 @@ class LiveDashboard:
 
         title = (
             f"{style(globe, BOLD, G_BLUE, enabled=self._color)} "
-            f"{style('GEOFINDER LIVE', BOLD, WHITE, enabled=self._color)} "
+            f"{style('GEOFINDER', BOLD, WHITE, enabled=self._color)} "
             f"{style(snap.session_id, DIM, enabled=self._color)}"
         )
 
         # Schedule row
-        if snap.duration_sec is not None and snap.duration_sec > 0:
+        finished = snap.status in ("COMPLETED", "FAILED")
+        if snap.duration_sec is not None and snap.duration_sec > 0 and not finished:
             frac = min(1.0, elapsed / snap.duration_sec)
             rem = max(0.0, snap.duration_sec - elapsed)
             bar = render_progress_bar(frac, width=22, color=self._color)
             sched_line = (
                 f"{style('Schedule', BOLD, SLATE, enabled=self._color)}  {bar} "
-                f"{frac * 100:5.1f}%  │  Elapsed {format_duration(elapsed)}  │  Left {format_duration(rem)}"
+                f"{frac * 100:5.1f}% │ Elapsed {format_duration(elapsed)} │ Left {format_duration(rem)}"
+            )
+        elif finished:
+            done = 1.0 if snap.status == "COMPLETED" else min(1.0, elapsed / snap.duration_sec) if snap.duration_sec else 0.0
+            bar = render_progress_bar(done, width=22, color=self._color)
+            sched_line = (
+                f"{style('Schedule', BOLD, SLATE, enabled=self._color)}  {bar} "
+                f"{done * 100:5.1f}% │ Ran {format_duration(elapsed)}"
             )
         else:
             pulse = style("● LIVE", BOLD, G_GREEN, enabled=self._color)
             sched_line = (
                 f"{style('Schedule', BOLD, SLATE, enabled=self._color)}  {pulse}  "
-                f"Indefinite mode  │  Uptime {format_duration(elapsed)}"
+                f"Indefinite mode │ Uptime {format_duration(elapsed)}"
             )
 
         # Countdown row
@@ -513,10 +540,10 @@ class LiveDashboard:
         )
         metrics_line = (
             f"{style('Metrics ', BOLD, SLATE, enabled=self._color)}  "
-            f"Processed {style(str(snap.processed), BOLD, G_GREEN, enabled=self._color)}  │  "
-            f"Skipped {style(str(snap.skipped), BOLD, G_YELLOW, enabled=self._color)}  │  "
-            f"Errors {style(str(snap.errors), BOLD, G_RED if snap.errors else G_GREEN, enabled=self._color)}  │  "
-            f"Search Q {style(str(snap.search_queries), BOLD, G_BLUE, enabled=self._color)}  │  "
+            f"Processed {style(str(snap.processed), BOLD, G_GREEN, enabled=self._color)} │ "
+            f"Skipped {style(str(snap.skipped), BOLD, G_YELLOW, enabled=self._color)} │ "
+            f"Errors {style(str(snap.errors), BOLD, G_RED if snap.errors else G_GREEN, enabled=self._color)} │ "
+            f"Search Q {style(str(snap.search_queries), BOLD, G_BLUE, enabled=self._color)} │ "
             f"Maps {style(str(snap.maps_hits), BOLD, CYAN, enabled=self._color)}"
         )
 
@@ -525,10 +552,9 @@ class LiveDashboard:
         if not preds:
             body.append(style("  Waiting for first geolocation result...", DIM, enabled=self._color))
         else:
-            term_w = shutil.get_terminal_size((96, 24)).columns
-            box_w = min(max(68, min(term_w - 2, 108)), max(48, term_w - 1))
-            inner_w = box_w - 4
-            loc_w = max(14, min(32, inner_w - 55))
+            inner_w = box_width() - 4
+            # dot, name, coords, confidence and latency take ~56 columns; the location gets the rest
+            loc_w = max(14, min(48, inner_w - 55))
             for name, pred in preds.items():
                 dot = style("●", G_GREEN if pred.ok else G_RED, enabled=self._color)
                 coord_s = (
@@ -557,9 +583,10 @@ class LiveDashboard:
         else:
             body.extend(activity)
 
-        footer = style("Ctrl+C to stop gracefully", DIM, enabled=self._color)
+        footer_bits = [] if snap.status in ("COMPLETED", "FAILED") else ["Ctrl+C to stop"]
         if snap.log_path:
-            footer += style(f"  │  Logs: {Path(snap.log_path).name}", DIM, enabled=self._color)
+            footer_bits.append(f"log: {Path(snap.log_path).name}")
+        footer = style("  │  ".join(footer_bits), DIM, enabled=self._color) if footer_bits else ""
 
         return render_box(title, body, footer=footer, color=self._color)
 
@@ -592,6 +619,8 @@ class LiveDashboard:
 
 def render_diagnostics_box(checks: list[Any], *, color: bool = True) -> str:
     body: list[str] = []
+    name_w = max([22] + [len(c.name) + 1 for c in checks])
+    detail_w = box_width() - 4 - 8 - name_w - 1
     for chk in checks:
         if chk.status == "PASS":
             badge = style("● PASS", BOLD, G_GREEN, enabled=color)
@@ -599,17 +628,20 @@ def render_diagnostics_box(checks: list[Any], *, color: bool = True) -> str:
             badge = style("▲ WARN", BOLD, G_YELLOW, enabled=color)
         else:
             badge = style("✖ FAIL", BOLD, G_RED, enabled=color)
-        body.append(f"{badge}  {pad_visible(style(chk.name, BOLD, WHITE, enabled=color), 22)} {chk.detail}")
+        detail_lines = wrap_visible(chk.detail, detail_w)
+        body.append(f"{badge}  {pad_visible(style(chk.name, BOLD, WHITE, enabled=color), name_w)} {detail_lines[0]}")
+        for extra in detail_lines[1:]:
+            body.append(" " * (8 + name_w + 1) + style(extra, DIM, enabled=color))
 
     fails = sum(1 for c in checks if c.status == "FAIL")
     warns = sum(1 for c in checks if c.status == "WARN")
     summary = (
         style("All checks healthy", G_GREEN, enabled=color)
         if fails == 0 and warns == 0
-        else f"{fails} fail(s), {warns} warning(s)"
+        else f"{fails} failed · {warns} warning{'s' if warns != 1 else ''}"
     )
     return render_box(
-        style("GEOFINDER PREFLIGHT DIAGNOSTICS", BOLD, WHITE, enabled=color),
+        style("PREFLIGHT CHECKS", BOLD, WHITE, enabled=color),
         body,
         footer=summary,
         color=color,
@@ -627,39 +659,72 @@ def render_cameras_box(cameras: list[Any], *, color: bool = True) -> str:
             f"{cam.width}x{cam.height}  │  {fps_str}"
         )
     return render_box(
-        style("DISCOVERED CAMERA UNITS", BOLD, WHITE, enabled=color),
+        style("CAMERAS", BOLD, WHITE, enabled=color),
         body,
-        footer=f"{len(cameras)} camera(s) ready",
+        footer=f"{len(cameras)} ready · use --camera <index>",
         color=color,
     )
 
 
+def _display_path(path: str) -> str:
+    """Show a path relative to the working directory when it lives under it."""
+    try:
+        return str(Path(path).resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        home = str(Path.home())
+        return "~" + path[len(home):] if path.startswith(home) else path
+
+
 def render_summary_box(summary: Any, *, color: bool = True) -> str:
-    state_color = G_GREEN if summary.state == "COMPLETED" else G_RED
+    ok = summary.state == "COMPLETED"
+    state_color = G_GREEN if ok else G_RED
+    reason = str(summary.stop_reason or "-").replace("_", " ")
+    sep = style("│", SLATE, enabled=color)
+    label = lambda t: style(f"{t:<8}", BOLD, SLATE, enabled=color)  # noqa: E731
+
+    capture_bits = [
+        f"{style(str(summary.captures_processed), BOLD, G_GREEN, enabled=color)} analyzed",
+        f"{summary.captures_attempted} attempted",
+    ]
+    if summary.captures_skipped_scene:
+        capture_bits.append(f"{summary.captures_skipped_scene} unchanged")
+    if summary.frame_validation_errors:
+        capture_bits.append(style(f"{summary.frame_validation_errors} invalid", G_YELLOW, enabled=color))
+    if summary.camera_errors:
+        capture_bits.append(style(f"{summary.camera_errors} camera errors", G_RED, enabled=color))
+
     body = [
-        f"{style('State   ', BOLD, SLATE, enabled=color)}  {style(summary.state, BOLD, state_color, enabled=color)}  │  "
-        f"Reason: {summary.stop_reason}  │  Elapsed: {format_duration(summary.elapsed_sec)}",
-        f"{style('Captures', BOLD, SLATE, enabled=color)}  Attempted {summary.captures_attempted}  │  "
-        f"Processed {style(str(summary.captures_processed), G_GREEN, enabled=color)}  │  "
-        f"Skipped {summary.captures_skipped_scene}  │  "
-        f"Val Err {summary.frame_validation_errors}  │  Cam Err {summary.camera_errors}",
-        f"{style('Output  ', BOLD, SLATE, enabled=color)}  {summary.session_dir}",
-        "__SEP__Backend Telemetry",
+        f"{label('State')}  {style('● ' + summary.state, BOLD, state_color, enabled=color)}  "
+        f"{sep}  {reason}  {sep}  {format_duration(summary.elapsed_sec)}",
+        f"{label('Frames')}  " + f"  {sep}  ".join(capture_bits),
+        f"{label('Saved')}  {style(_display_path(summary.session_dir), WHITE, enabled=color)}",
     ]
 
-    for name, st in summary.per_backend.items():
-        avg_lat = f"{st['avg_latency_ms']}ms" if st["avg_latency_ms"] is not None else "-"
-        maps_hits = st.get("total_maps_hits", 0)
-        body.append(
-            f"{style('●', G_BLUE, enabled=color)} {pad_visible(style(name, BOLD, WHITE, enabled=color), 16)} "
-            f"hits {st['identified']}/{st['calls']} │ err {st['errors']} │ avg {avg_lat:<7} │ "
-            f"searchQ {st['total_search_queries']} │ maps {maps_hits} │ "
-            f"{truncate_visible(str(st['last_location'] or '-'), 24)}"
-        )
+    if summary.per_backend:
+        body.append("__SEP__Backends")
+        for name, st in summary.per_backend.items():
+            avg_lat = f"{st['avg_latency_ms']:.0f}ms" if st["avg_latency_ms"] is not None else "-"
+            hit_color = G_GREEN if st["identified"] else SLATE
+            hits = f"{st['identified']}/{st['calls']}"
+            extras = []
+            if st["total_search_queries"]:
+                extras.append(f"{st['total_search_queries']} searches")
+            if st.get("total_maps_hits", 0):
+                extras.append(f"{st['total_maps_hits']} maps")
+            if st["errors"]:
+                extras.append(style(f"{st['errors']} errors", G_RED, enabled=color))
+            body.append(
+                f"{style('●', G_GREEN if not st['errors'] else G_RED, enabled=color)} "
+                f"{pad_visible(style(name, BOLD, WHITE, enabled=color), 18)}"
+                f"{style(hits, BOLD, hit_color, enabled=color)} found  "
+                f"{sep} avg {avg_lat:>6}  {sep} "
+                f"{pad_visible(', '.join(extras) or '-', 22)} {sep} "
+                f"{style(str(st['last_location'] or '-'), DIM, enabled=color)}"
+            )
 
     return render_box(
-        style(f"SESSION SUMMARY · {summary.session_id}", BOLD, WHITE, enabled=color),
+        style(f"SESSION {summary.session_id}", BOLD, WHITE, enabled=color),
         body,
-        footer="events.jsonl + results.csv + summary.json written atomically",
+        footer=style("results.csv · events.jsonl · summary.json", DIM, enabled=color),
         color=color,
     )

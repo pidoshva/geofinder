@@ -75,13 +75,24 @@ class ColorConsoleFormatter(logging.Formatter):
 
     def __init__(self, use_color: bool = True) -> None:
         super().__init__(
-            fmt="%(asctime)s | %(levelname)-7s | %(session_id)s | %(frame_id)s | %(name)s | %(message)s",
+            fmt="%(asctime)s %(levelname)-5s %(message)s",
             datefmt="%H:%M:%S",
         )
         self.use_color = use_color
 
     def format(self, record: logging.LogRecord) -> str:
-        formatted = super().format(record)
+        # Short level names keep console lines scannable; the full context lives in the log files.
+        original_level = record.levelname
+        record.levelname = {"WARNING": "WARN", "CRITICAL": "CRIT"}.get(original_level, original_level)
+        frame_id = getattr(record, "frame_id", "-")
+        original_msg = record.msg
+        if frame_id and frame_id != "-":
+            record.msg = f"[{frame_id}] {original_msg}"
+        try:
+            formatted = super().format(record)
+        finally:
+            record.levelname = original_level
+            record.msg = original_msg
         if not self.use_color:
             return formatted
         color = self.COLORS.get(record.levelno, "")

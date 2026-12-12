@@ -472,9 +472,10 @@ class TestStorageRunnerAndCLI(unittest.TestCase):
             self.assertEqual(code_ins, 0)
 
             # Verify CSV rows produced for the inspect session
-            sessions = sorted(out_dir.iterdir())
-            self.assertGreaterEqual(len(sessions), 2)
-            latest_csv = sessions[-1] / "results.csv"
+            # Session names only have second resolution plus a random suffix, so order by write time.
+            csvs = sorted(out_dir.glob("*/results.csv"), key=lambda f: f.stat().st_mtime_ns)
+            self.assertGreaterEqual(len(csvs), 2)
+            latest_csv = csvs[-1]
             with latest_csv.open("r", encoding="utf-8") as fh:
                 rows = list(csv.DictReader(fh))
             # 2 images x 2 backends (vision, gemini) = 4 rows
@@ -532,7 +533,7 @@ class TestAnimatedUI(unittest.TestCase):
         )
         dash.update_status("WAITING", source_label="camera:0", next_capture_in=12.0)
         frame_text = dash._build_frame()
-        self.assertIn("GEOFINDER LIVE", frame_text)
+        self.assertIn("GEOFINDER", frame_text)
         self.assertIn("camera:0", frame_text)
 
         spin_buf = io.StringIO()
@@ -696,6 +697,47 @@ class TestWebApp(unittest.TestCase):
             body=b"not-valid-jpeg-bytes",
         )
         self.assertEqual(st_bad, 400)
+
+
+
+class TestCliPolish(unittest.TestCase):
+    def _run(self, argv: list[str]) -> tuple[int, str, str]:
+        import contextlib
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli_main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_bare_command_prints_welcome_instead_of_opening_camera(self) -> None:
+        code, out, _ = self._run([])
+        self.assertEqual(code, 0)
+        self.assertIn("geofinder demo", out)
+        self.assertIn("GEMINI_API_KEY", out)
+
+    def test_typo_suggests_closest_command(self) -> None:
+        code, _, err = self._run(["demi"])
+        self.assertEqual(code, 2)
+        self.assertIn("Did you mean 'geofinder demo'?", err)
+
+    def test_missing_inspect_target_fails_fast_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "sessions"
+            code, _, err = self._run(["inspect", str(Path(tmp) / "nope.jpg"), "-o", str(out_dir), "--plain"])
+            self.assertEqual(code, 3)
+            self.assertIn("No such file or folder", err)
+            self.assertNotIn("Traceback", err)
+            self.assertFalse(out_dir.exists(), "no session folder should be created for a bad path")
+
+    def test_help_lists_examples_and_groups(self) -> None:
+        import contextlib
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            cli_main(["run", "-h"])
+        text = out.getvalue()
+        for heading in ("schedule:", "camera:", "analysis:", "output:", "examples:"):
+            self.assertIn(heading, text)
 
 
 if __name__ == "__main__":
