@@ -51,7 +51,7 @@ from .ui import (
     should_use_color,
     style,
 )
-from .web import WebServerConfig, serve_forever
+from .web import WebServerConfig, export_static_site, serve_forever
 
 SUBCOMMANDS = {"run", "cameras", "doctor", "inspect", "demo", "web"}
 
@@ -465,6 +465,14 @@ def _cmd_demo(args: argparse.Namespace) -> int:
 
 
 def _cmd_web(args: argparse.Namespace) -> int:
+    if args.export:
+        target = export_static_site(
+            Path(args.export), public_url=args.public_url, gemini_model=args.gemini_model
+        )
+        color = should_use_color()
+        print(f"{style('✔', BOLD, G_BLUE, enabled=color)} Wrote {target}")
+        print(style("  Static page: visitors use their own API keys, calls go straight to Google.", DIM, enabled=color))
+        return 0
     _maybe_show_banner(args)
     token = args.access_token or os.getenv("GEOFINDER_WEB_TOKEN")
     cfg = WebServerConfig(
@@ -685,6 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
             "geofinder web --demo-mode",
             "geofinder web --base-path / --port 9000",
             "geofinder web --trust-proxy --public-url https://example.com/geofinder --rate-limit 20",
+            "geofinder web --export ./site/geofinder   # static page for GitHub Pages etc.",
         ),
     )
     srv = p_web.add_argument_group("server")
@@ -696,6 +705,12 @@ def build_parser() -> argparse.ArgumentParser:
     srv.add_argument("--rate-limit", type=int, default=20, metavar="N", help="Analyze requests per IP per minute (default: 20).")
     srv.add_argument("--access-token", default=None, metavar="TOKEN", help="Require a passcode (or set GEOFINDER_WEB_TOKEN).")
     srv.add_argument("--demo-mode", action="store_true", help="Serve canned results; no API calls or charges.")
+    srv.add_argument(
+        "--export",
+        default=None,
+        metavar="DIR",
+        help="Write a static index.html to DIR instead of serving: it runs in the browser on the visitor's keys.",
+    )
     ana = p_web.add_argument_group("analysis")
     ana.add_argument("--gemini-model", default="gemini-2.5-flash", metavar="ID", help="Gemini model (default: gemini-2.5-flash).")
     ana.add_argument("--analysis-mode", default="deep", choices=["standard", "deep"], help="Default analysis depth.")

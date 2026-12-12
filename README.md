@@ -18,9 +18,8 @@ Gemini (grounded in Google Search and Google Maps) and Google Cloud Vision, side
 
 > [!NOTE]
 > GeoFinder is an experimental tool for benchmarking Cloud Vision and Gemini grounding on public
-> landmarks. The hosted copy at [geleus.io/geofinder](https://geleus.io/geofinder) is a test sandbox,
-> not a production service: don't upload private or personal photos. EXIF data is stripped before
-> anything is sent to an API, the site is `noindex`, and requests are rate-limited.
+> landmarks. The page at [geleus.io/geofinder](https://geleus.io/geofinder) is a test sandbox that
+> runs in your browser on your own API key: don't use private or personal photos.
 
 ## Quick start
 
@@ -123,16 +122,30 @@ flowchart LR
 
 ## Web UI
 
+The same interface runs two ways.
+
+**In the browser, on your own keys.** Live at [geleus.io/geofinder](https://geleus.io/geofinder).
+Paste a Gemini and/or Cloud Vision API key and the page calls Google directly from your browser;
+the site never sees your key or your photos. Demo Mode works with no key at all. Build that static
+page yourself for any static host (GitHub Pages, Netlify, S3):
+
 ```bash
-geofinder web --demo-mode   # http://127.0.0.1:8080/geofinder/, no API calls
-geofinder web               # real backends
+geofinder web --export ./site/geofinder
 ```
 
-The page captures from the browser camera (front or rear), runs timed auto-capture, and accepts
-drag-and-drop, pasted, or uploaded photos. It has no frontend build step and no extra dependencies.
+**With the Python server**, when you want your own keys on a machine you control:
 
-For a public deployment behind a reverse proxy, `deploy/` has an Nginx snippet, a Caddyfile, and a
-Dockerfile. Recommended flags:
+```bash
+geofinder web --demo-mode   # http://127.0.0.1:8080/geofinder/, no API calls
+geofinder web               # real backends, keys from .env
+```
+
+Both versions capture from the browser camera (front or rear), run timed auto-capture, and accept
+drag-and-drop, pasted, or uploaded photos. Images are re-encoded before analysis, which drops EXIF
+and GPS data.
+
+To expose the server publicly, `deploy/` has an Nginx snippet, a Caddyfile, and a Dockerfile.
+Recommended flags:
 
 ```bash
 geofinder web --base-path /geofinder --public-url https://example.com/geofinder \

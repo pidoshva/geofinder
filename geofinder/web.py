@@ -239,6 +239,76 @@ class _WebDemoBackend(GeoBackend):
         )
 
 
+def _script_json(value: Any) -> str:
+    """JSON that is safe to inline inside a <script> element."""
+    return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
+
+
+def _demo_predictions() -> dict[str, Any]:
+    """Canned results for the browser build's demo mode, taken from the server's demo backend."""
+    frame = CapturedFrame(
+        frame_id="demo",
+        image_bytes=b"",
+        width=1280,
+        height=720,
+        mime_type="image/jpeg",
+        captured_at="",
+        source_label="demo",
+        mean_brightness=0.0,
+        sha256="",
+    )
+    out = {
+        "vision": _WebDemoBackend("vision").predict(frame),
+        "deep": _WebDemoBackend("gemini", analysis_mode="deep").predict(frame),
+        "standard": _WebDemoBackend("gemini", analysis_mode="standard").predict(frame),
+        "no_search": _WebDemoBackend("gemini-no-search", analysis_mode="deep").predict(frame),
+    }
+    return {k: v.to_dict(include_raw=False) for k, v in out.items()}
+
+
+def render_page(
+    template: str,
+    *,
+    mode: str,
+    base_path: str,
+    public_url: str,
+    gemini_model: str,
+    demo_mode: bool = False,
+    token_required: bool = False,
+) -> str:
+    from .backends.gemini import GEOLOCATION_PROMPT_DEEP, GEOLOCATION_PROMPT_STANDARD
+
+    browser = mode == "browser"
+    prompts = {"deep": GEOLOCATION_PROMPT_DEEP, "standard": GEOLOCATION_PROMPT_STANDARD} if browser else {}
+    return (
+        template.replace("__APP_VERSION__", __version__)
+        .replace("__BASE_PATH__", base_path)
+        .replace("__PUBLIC_URL__", public_url)
+        .replace("__DEMO_MODE__", "true" if demo_mode else "false")
+        .replace("__TOKEN_REQUIRED__", "true" if token_required else "false")
+        .replace("__MODE__", "browser" if browser else "server")
+        .replace("__GEMINI_MODEL__", gemini_model)
+        .replace("__PROMPTS_JSON__", _script_json(prompts))
+        .replace("__DEMO_JSON__", _script_json(_demo_predictions() if browser else {}))
+    )
+
+
+def export_static_site(out_dir: Path, *, public_url: str, gemini_model: str) -> Path:
+    """Write a self-contained index.html that runs entirely in the browser (for static hosts)."""
+    template = (WEB_ASSETS_DIR / "index.html").read_text(encoding="utf-8")
+    html = render_page(
+        template,
+        mode="browser",
+        base_path="/",
+        public_url=public_url,
+        gemini_model=gemini_model,
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / "index.html"
+    target.write_text(html, encoding="utf-8")
+    return target
+
+
 class GeoFinderWebApp:
     """Application state shared across HTTP handler threads."""
 
@@ -261,16 +331,16 @@ class GeoFinderWebApp:
             self._frame_counter += 1
             return f"w{self._frame_counter:06d}"
 
-    def render_index_html(self) -> bytes:
-        base_display = self.base_path or "/"
-        rendered = (
-            self._html_template.replace("__APP_VERSION__", __version__)
-            .replace("__BASE_PATH__", base_display)
-            .replace("__PUBLIC_URL__", self.config.public_url)
-            .replace("__DEMO_MODE__", "true" if self.config.demo_mode else "false")
-            .replace("__TOKEN_REQUIRED__", "true" if bool(self.config.access_token) else "false")
-        )
-        return rendered.encode("utf-8")
+    def render_index_html(self, *, mode: str = "server") -> bytes:
+        return render_page(
+            self._html_template,
+            mode=mode,
+            base_path=self.base_path or "/",
+            public_url=self.config.public_url,
+            gemini_model=self.config.gemini_model,
+            demo_mode=self.config.demo_mode,
+            token_required=bool(self.config.access_token),
+        ).encode("utf-8")
 
     def health_payload(self) -> dict[str, Any]:
         backend_cfg = BackendConfig(

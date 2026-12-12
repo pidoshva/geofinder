@@ -740,5 +740,25 @@ class TestCliPolish(unittest.TestCase):
             self.assertIn(heading, text)
 
 
+class TestStaticExport(unittest.TestCase):
+    def test_export_writes_self_contained_browser_page(self) -> None:
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            code = cli_main(["web", "--export", tmp])
+            self.assertEqual(code, 0)
+            html = (Path(tmp) / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"__[A-Z_]+__", html), [], "every template placeholder is filled")
+        self.assertIn('const MODE = "browser"', html)
+        self.assertIn("Systematically examine even subtle", html, "deep prompt comes from the Python backend")
+        self.assertIn("[Demo] Golden Gate Bridge", html)
+
+    def test_server_page_stays_in_server_mode(self) -> None:
+        app = GeoFinderWebApp(WebServerConfig(demo_mode=True))
+        html = app.render_index_html().decode("utf-8")
+        self.assertIn('const MODE = "server"', html)
+        self.assertIn("const PROMPTS = {}", html)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -399,13 +399,18 @@
       justify-content: space-between;
       gap: 10px;
     }
+    .key-panel { margin-top: 12px; border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 10px; padding: 10px 12px; }
+    .key-panel summary { cursor: pointer; font-weight: 600; }
+    .key-panel .options-grid { margin-top: 10px; }
+    .key-panel .hint { font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+    .key-panel a { color: inherit; text-decoration: underline; }
   </style>
 </head>
 <body>
   <div class="disclaimer-bar" role="alert">
     <div class="disclaimer-inner">
       <span class="disclaimer-badge">Testing Only</span>
-      <div class="disclaimer-text">
+      <div class="disclaimer-text" id="disclaimerText">
         <strong>Experimental Testing Sandbox (__PUBLIC_URL__):</strong>
         If you stumbled onto this page accidentally, please note this is a personal developer testing tool for evaluating
         Google Cloud Vision and Gemini Search &amp; Maps Grounding on <em>public landmarks and locations</em>.
@@ -421,7 +426,7 @@
         <div class="radar-dot"></div>
         <div>
           <h1>GEOFINDER</h1>
-          <div class="sub">v__APP_VERSION__ · Gemini Search &amp; Maps Grounding + Google Cloud Vision · Base: <code>__BASE_PATH__</code></div>
+          <div class="sub">v__APP_VERSION__ · Gemini Search &amp; Maps Grounding + Google Cloud Vision · <span id="modeLabel">Base: <code>__BASE_PATH__</code></span></div>
         </div>
       </div>
       <div class="pill-row" id="healthPills">
@@ -487,6 +492,30 @@
           <div class="progress-track"><div class="progress-fill" id="timerFill"></div></div>
         </div>
 
+        <details class="key-panel" id="keyPanel" style="display:none;">
+          <summary>Your API keys</summary>
+          <div class="options-grid">
+            <div class="field-group">
+              <label for="geminiKeyInput">Gemini API key (<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">get one</a>)</label>
+              <input type="password" id="geminiKeyInput" autocomplete="off" spellcheck="false" placeholder="AIza..." />
+            </div>
+            <div class="field-group">
+              <label for="visionKeyInput">Cloud Vision API key (<a href="https://console.cloud.google.com/apis/library/vision.googleapis.com" target="_blank" rel="noopener noreferrer">enable API</a>)</label>
+              <input type="password" id="visionKeyInput" autocomplete="off" spellcheck="false" placeholder="AIza..." />
+            </div>
+            <div class="field-group">
+              <label for="modelInput">Gemini model</label>
+              <input type="text" id="modelInput" spellcheck="false" />
+            </div>
+            <label class="check-label"><input type="checkbox" id="chkRemember" /> Remember keys on this device</label>
+            <div class="hint">
+              Keys stay in this browser and are sent only to Google's APIs, never to this site.
+              Without "remember" they are forgotten when the tab closes. Calls are billed to your Google account;
+              restricting the key to this site and to these two APIs in the Cloud console is a good idea.
+            </div>
+          </div>
+        </details>
+
         <div class="options-grid">
           <label class="check-label"><input type="checkbox" id="chkVision" checked /> Cloud Vision (Landmark + Web)</label>
           <label class="check-label"><input type="checkbox" id="chkGemini" checked /> Gemini (Search + Maps Grounding)</label>
@@ -537,6 +566,11 @@
   <script>
     const INITIAL_DEMO_MODE = __DEMO_MODE__;
     const TOKEN_REQUIRED = __TOKEN_REQUIRED__;
+    // "server": talk to `geofinder web`. "browser": static copy that calls Google directly with the visitor's keys.
+    const MODE = "__MODE__";
+    const DEFAULT_MODEL = "__GEMINI_MODEL__";
+    const PROMPTS = __PROMPTS_JSON__;
+    const DEMO = __DEMO_JSON__;
 
     const video = document.getElementById("video");
     const previewImg = document.getElementById("previewImg");
@@ -828,6 +862,10 @@
       canvas.height = video.videoHeight;
       const ctx = canvas.getContext("2d");
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      if (MODE === "browser") {
+        analyzeInBrowser(video, "camera frame");
+        return;
+      }
       const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
       sendFrameForAnalysis(dataUrl, "web:camera");
     }
@@ -973,7 +1011,332 @@
       placeholder.style.display = "none";
       btnReanalyze.style.display = "inline-block";
       camStatus.textContent = `Loaded: ${file.name || "pasted image"}`;
-      sendMultipartFile(file, lastUploadedLabel);
+      analyzeFile(file, lastUploadedLabel);
+    }
+
+    // ---- Browser mode: static hosting, the visitor's own keys, direct calls to Google ----
+    const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+    const VISION_URL = "https://vision.googleapis.com/v1/images:annotate";
+    const KEY_FIELDS = { gemini: "geofinder.geminiKey", vision: "geofinder.visionKey", model: "geofinder.model" };
+    const MAX_EDGE = 1600;
+    let browserFrameSeq = 0;
+    let demoWasAutomatic = false;
+
+    function keyStore() {
+      return document.getElementById("chkRemember").checked ? window.localStorage : window.sessionStorage;
+    }
+
+    function loadSavedKeys() {
+      const remembered = !!window.localStorage.getItem(KEY_FIELDS.gemini) || !!window.localStorage.getItem(KEY_FIELDS.vision);
+      document.getElementById("chkRemember").checked = remembered;
+      const store = remembered ? window.localStorage : window.sessionStorage;
+      document.getElementById("geminiKeyInput").value = store.getItem(KEY_FIELDS.gemini) || "";
+      document.getElementById("visionKeyInput").value = store.getItem(KEY_FIELDS.vision) || "";
+      document.getElementById("modelInput").value = store.getItem(KEY_FIELDS.model) || DEFAULT_MODEL;
+    }
+
+    function saveKeys() {
+      for (const s of [window.localStorage, window.sessionStorage]) {
+        for (const k of Object.values(KEY_FIELDS)) s.removeItem(k);
+      }
+      const store = keyStore();
+      const gem = document.getElementById("geminiKeyInput").value.trim();
+      const vis = document.getElementById("visionKeyInput").value.trim();
+      const model = document.getElementById("modelInput").value.trim();
+      if (gem) store.setItem(KEY_FIELDS.gemini, gem);
+      if (vis) store.setItem(KEY_FIELDS.vision, vis);
+      if (model && model !== DEFAULT_MODEL) store.setItem(KEY_FIELDS.model, model);
+      if (demoWasAutomatic && (gem || vis)) {
+        chkDemo.checked = false;
+        demoWasAutomatic = false;
+        logLine("API key added; Demo Mode turned off.");
+      }
+      renderBrowserPills();
+    }
+
+    function renderBrowserPills() {
+      healthPills.innerHTML = "";
+      const addPill = (text, cls = "") => {
+        const el = document.createElement("span");
+        el.className = "pill " + cls;
+        el.textContent = text;
+        healthPills.appendChild(el);
+      };
+      const gem = document.getElementById("geminiKeyInput").value.trim();
+      const vis = document.getElementById("visionKeyInput").value.trim();
+      addPill("Runs in your browser", "ok");
+      addPill(gem ? "Gemini key: set" : "Gemini key: missing", gem ? "ok" : "warn");
+      addPill(vis ? "Vision key: set" : "Vision key: missing", vis ? "ok" : "warn");
+      addPill(`Model: ${document.getElementById("modelInput").value.trim() || DEFAULT_MODEL}`);
+    }
+
+    // Re-encode through a canvas: drops EXIF/GPS metadata and caps the upload size.
+    async function toJpegDataUrl(source) {
+      let bitmap = source;
+      if (source instanceof Blob) {
+        bitmap = await createImageBitmap(source, { imageOrientation: "from-image" });
+      }
+      const w = bitmap.videoWidth || bitmap.width;
+      const h = bitmap.videoHeight || bitmap.height;
+      const scale = Math.min(1, MAX_EDGE / Math.max(w, h));
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      return { dataUrl: canvas.toDataURL("image/jpeg", 0.88), width: canvas.width, height: canvas.height };
+    }
+
+    function buildPrompt(mode, useSearch, useMaps, capturedAt) {
+      const tools = [];
+      if (useSearch) tools.push("Google Search");
+      if (useMaps) tools.push("Google Maps");
+      const extra = tools.length
+        ? ` and verify candidate public landmarks, regional standards, or place names via ${tools.join(" and ")}`
+        : "";
+      return (PROMPTS[mode] || PROMPTS.deep)
+        .split("{tool_instruction}").join(extra)
+        .split("{captured_at}").join(capturedAt)
+        .split("{{").join("{")
+        .split("}}").join("}");
+    }
+
+    function extractJsonObject(text) {
+      if (!text) return null;
+      const fenced = [...text.matchAll(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/g)];
+      for (const m of fenced) {
+        try { const v = JSON.parse(m[1]); if (v && typeof v === "object") return v; } catch (_) { /* next */ }
+      }
+      let start = text.indexOf("{");
+      while (start !== -1) {
+        let depth = 0, inString = false, escape = false;
+        for (let i = start; i < text.length; i++) {
+          const ch = text[i];
+          if (inString) {
+            if (escape) escape = false;
+            else if (ch === "\\") escape = true;
+            else if (ch === '"') inString = false;
+          } else if (ch === '"') inString = true;
+          else if (ch === "{") depth++;
+          else if (ch === "}" && --depth === 0) {
+            try { const v = JSON.parse(text.slice(start, i + 1)); if (v && typeof v === "object") return v; } catch (_) { /* next */ }
+            break;
+          }
+        }
+        start = text.indexOf("{", start + 1);
+      }
+      return null;
+    }
+
+    function num(v) {
+      const n = typeof v === "number" ? v : parseFloat(v);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function withCoords(pred, lat, lon) {
+      if (lat !== null && lon !== null && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+        pred.coordinates = { latitude: lat, longitude: lon };
+        pred.maps_url = `https://www.google.com/maps?q=${lat.toFixed(6)},${lon.toFixed(6)}`;
+      }
+      return pred;
+    }
+
+    async function postJson(url, apiKey, body) {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const msg = (data.error && data.error.message) || `HTTP ${resp.status}`;
+        const err = new Error(msg);
+        err.status = resp.status;
+        throw err;
+      }
+      return data;
+    }
+
+    async function callVision(apiKey, b64) {
+      const t0 = performance.now();
+      const pred = { backend: "cloud_vision", privacy_scope: "public_place" };
+      try {
+        const data = await postJson(VISION_URL, apiKey, {
+          requests: [{
+            image: { content: b64 },
+            features: [{ type: "LANDMARK_DETECTION", maxResults: 5 }, { type: "WEB_DETECTION", maxResults: 8 }],
+          }],
+        });
+        const item = (data.responses || [])[0] || {};
+        if (item.error) throw new Error(item.error.message || "Cloud Vision error");
+        const landmarks = item.landmarkAnnotations || [];
+        const web = item.webDetection || {};
+        if (landmarks.length) {
+          const top = landmarks[0];
+          pred.location_name = top.description;
+          pred.confidence = num(top.score);
+          const ll = ((top.locations || [])[0] || {}).latLng || {};
+          withCoords(pred, num(ll.latitude), num(ll.longitude));
+          pred.reasoning = `Matched ${landmarks.length} Cloud Vision landmark annotation(s).`;
+        } else {
+          const guess = ((web.bestGuessLabels || [])[0] || {}).label;
+          const entity = (web.webEntities || []).find(e => e.description);
+          pred.location_name = guess || (entity && entity.description) || null;
+          pred.reasoning = pred.location_name ? "No landmark match; best guess from Cloud Vision web detection." : null;
+        }
+        pred.search_queries = [];
+        pred.maps_places = [];
+      } catch (err) {
+        pred.error = err.message;
+      }
+      pred.latency_ms = performance.now() - t0;
+      return pred;
+    }
+
+    async function callGemini(apiKey, model, b64, { useSearch, useMaps, mode, hint, capturedAt }) {
+      const t0 = performance.now();
+      const name = useSearch ? "gemini_search" : "gemini_no_search";
+      const request = (maps) => {
+        const body = {
+          contents: [{ parts: [
+            { text: buildPrompt(mode, useSearch, maps, capturedAt) },
+            { inline_data: { mime_type: "image/jpeg", data: b64 } },
+          ] }],
+          generationConfig: { temperature: 0.1 },
+        };
+        const tools = [];
+        if (useSearch) tools.push({ google_search: {} });
+        if (maps) tools.push({ google_maps: {} });
+        if (tools.length) body.tools = tools;
+        if (maps && hint) body.toolConfig = { retrievalConfig: { latLng: hint } };
+        return postJson(`${GEMINI_URL}/${encodeURIComponent(model)}:generateContent`, apiKey, body);
+      };
+
+      const pred = { backend: name, search_queries: [], maps_places: [] };
+      try {
+        let data;
+        try {
+          data = await request(useMaps);
+        } catch (err) {
+          // Some models reject the Maps tool; retry with Search grounding only, like the CLI does.
+          if (!useMaps || err.status !== 400 || !/maps/i.test(err.message)) throw err;
+          logLine(`Model ${model} rejected Maps grounding; retrying with Search only.`);
+          data = await request(false);
+        }
+        const cand = (data.candidates || [])[0];
+        if (!cand) throw new Error("Gemini returned no candidates");
+        const text = ((cand.content || {}).parts || []).map(p => p.text || "").join("\n");
+        const grounding = cand.groundingMetadata || {};
+        pred.search_queries = (grounding.webSearchQueries || []).filter(Boolean);
+        for (const chunk of grounding.groundingChunks || []) {
+          const place = chunk.maps && (chunk.maps.title || chunk.maps.uri);
+          if (place && !pred.maps_places.includes(place)) pred.maps_places.push(place);
+        }
+        const parsed = extractJsonObject(text);
+        if (!parsed) {
+          pred.reasoning = text.trim().slice(0, 500) || null;
+        } else {
+          const scope = parsed.privacy_scope === "broad_region_only" ? "broad_region_only" : "public_place";
+          pred.privacy_scope = scope;
+          pred.location_name = parsed.location_name || null;
+          pred.region = parsed.region || null;
+          pred.country = parsed.country || null;
+          const conf = num(parsed.confidence);
+          pred.confidence = conf === null ? null : Math.max(0, Math.min(1, conf));
+          pred.reasoning = parsed.reasoning || null;
+          pred.clue_breakdown = parsed.clue_breakdown || {};
+          // Same guardrail as the server: no pinpoint coordinates for private scenes.
+          if (scope === "public_place") withCoords(pred, num(parsed.latitude), num(parsed.longitude));
+        }
+      } catch (err) {
+        pred.error = err.message;
+      }
+      pred.latency_ms = performance.now() - t0;
+      return pred;
+    }
+
+    async function analyzeInBrowser(source, sourceLabel) {
+      if (inFlight) return;
+      showError("");
+      const wantVision = chkVision.checked, wantGemini = chkGemini.checked;
+      if (!wantVision && !wantGemini) {
+        showError("Select at least one backend (Cloud Vision or Gemini).");
+        return;
+      }
+      let hint = null;
+      try { hint = parseLocationHint(); } catch (err) { showError(err.message); return; }
+
+      const geminiKey = document.getElementById("geminiKeyInput").value.trim();
+      const visionKey = document.getElementById("visionKeyInput").value.trim();
+      const demo = chkDemo.checked;
+      if (!demo) {
+        const missing = [];
+        if (wantGemini && !geminiKey) missing.push("a Gemini API key");
+        if (wantVision && !visionKey) missing.push("a Cloud Vision API key");
+        if (missing.length) {
+          showError(`Add ${missing.join(" and ")} under "Your API keys", untick that backend, or turn on Demo Mode.`);
+          document.getElementById("keyPanel").open = true;
+          return;
+        }
+      }
+
+      inFlight = true;
+      viewport.classList.add("scanning");
+      btnCapture.disabled = true;
+      btnReanalyze.disabled = true;
+      try {
+        const img = await toJpegDataUrl(source);
+        const b64 = img.dataUrl.split(",", 2)[1];
+        const frameId = `b${String(++browserFrameSeq).padStart(6, "0")}`;
+        const capturedAt = new Date().toISOString();
+        const mode = chkDeep.checked ? "deep" : "standard";
+        logLine(`Analyzing ${sourceLabel} (${img.width}x${img.height})${demo ? " in demo mode" : ""}...`);
+
+        const t0 = performance.now();
+        let predictions;
+        if (demo) {
+          await new Promise(r => setTimeout(r, 450));
+          predictions = [];
+          const sized = (pred) => JSON.parse(JSON.stringify(pred).split("1280x720").join(`${img.width}x${img.height}`));
+          if (wantVision) predictions.push(sized(DEMO.vision));
+          if (wantGemini) predictions.push(sized(DEMO[mode] || DEMO.deep));
+          if (wantGemini && chkCompare.checked) predictions.push(sized(DEMO.no_search));
+        } else {
+          const model = document.getElementById("modelInput").value.trim() || DEFAULT_MODEL;
+          const jobs = [];
+          if (wantVision) jobs.push(callVision(visionKey, b64));
+          if (wantGemini) {
+            jobs.push(callGemini(geminiKey, model, b64, { useSearch: true, useMaps: true, mode, hint, capturedAt }));
+            if (chkCompare.checked) {
+              jobs.push(callGemini(geminiKey, model, b64, { useSearch: false, useMaps: false, mode, hint, capturedAt }));
+            }
+          }
+          predictions = await Promise.all(jobs);
+        }
+        const total = Math.round(performance.now() - t0);
+        renderPredictions({
+          frame_id: frameId,
+          captured_at: capturedAt,
+          demo_mode: demo,
+          image: { width: img.width, height: img.height, mime_type: "image/jpeg", exif_stripped: true },
+          total_latency_ms: total,
+          predictions,
+        });
+        const failed = predictions.filter(p => p.error);
+        for (const p of failed) logLine(`${p.backend}: ${p.error}`);
+        logLine(`Completed ${frameId} in ${total}ms.`);
+      } catch (err) {
+        showError(`Analysis failed: ${err.message || err}`);
+        logLine(`Analysis failed: ${err}`);
+      } finally {
+        inFlight = false;
+        viewport.classList.remove("scanning");
+        btnCapture.disabled = !activeStream;
+        btnReanalyze.disabled = false;
+      }
+    }
+
+    function analyzeFile(file, label) {
+      if (MODE === "browser") return analyzeInBrowser(file, file.name || "pasted image");
+      return sendMultipartFile(file, label);
     }
 
     btnStartCam.addEventListener("click", startCamera);
@@ -981,7 +1344,7 @@
     cameraSelect.addEventListener("change", () => { if (activeStream) startCamera(); });
     btnCapture.addEventListener("click", captureFromVideo);
     btnReanalyze.addEventListener("click", () => {
-      if (lastUploadedFile) sendMultipartFile(lastUploadedFile, lastUploadedLabel);
+      if (lastUploadedFile) analyzeFile(lastUploadedFile, lastUploadedLabel);
     });
     btnAutoToggle.addEventListener("click", toggleAutoLoop);
 
@@ -1026,7 +1389,28 @@
       }
     });
 
-    loadHealth();
+    if (MODE === "browser") {
+      document.getElementById("keyPanel").style.display = "block";
+      document.getElementById("modeLabel").textContent = "Runs in your browser with your own API keys";
+      document.getElementById("disclaimerText").innerHTML =
+        "<strong>Experimental test page.</strong> GeoFinder compares Google Cloud Vision and Gemini Search &amp; Maps " +
+        "grounding on <em>public landmarks and places</em>. Everything runs in your browser: photos go straight from " +
+        "this page to Google's APIs with your own key, and nothing is sent to or stored by this site. Photos are " +
+        "re-encoded first, which drops EXIF and GPS data. Please don't use private or personal images.";
+      loadSavedKeys();
+      if (!document.getElementById("geminiKeyInput").value && !document.getElementById("visionKeyInput").value) {
+        chkDemo.checked = true;
+        demoWasAutomatic = true;
+        document.getElementById("keyPanel").open = true;
+      }
+      for (const id of ["geminiKeyInput", "visionKeyInput", "modelInput", "chkRemember"]) {
+        document.getElementById(id).addEventListener("change", saveKeys);
+      }
+      renderBrowserPills();
+      logLine("Browser mode: add your API keys, or keep Demo Mode on to try the interface.");
+    } else {
+      loadHealth();
+    }
   </script>
 </body>
 </html>
